@@ -287,7 +287,14 @@ def _get_fourier_series_minimum(
     fractional coordinates, with wavevectors 2 pi n_k. A brute-force grid over one
     unit cell, fine enough to resolve every term, finds the deepest well, and a
     trust-region Newton search with the exact gradient and Hessian refines it.
+    The search runs on the amplitudes over their largest: its tolerance on the
+    gradient is absolute, so with amplitudes in joules (~1e-21) it would stop
+    at the grid point, which left the minimum of H on Cu(111) 0.24 k_B T low.
     """
+    scale = float(np.max(np.abs(amplitudes), initial=0.0))
+    if scale == 0:
+        return 0.0
+    amplitudes = amplitudes / scale  # ruff: ignore[non-augmented-assignment]  (a copy: the caller keeps its array)
     n_dim = millers.shape[1]
     phased = phases is not None
     value_fn, gradient_fn, hessian_fn = _get_periodic_potential_functions(
@@ -313,7 +320,7 @@ def _get_fourier_series_minimum(
     start = np.atleast_1d(
         optimize.brute(value, ranges=[(0.0, 1.0)] * n_dim, Ns=n_grid, finish=None)
     )
-    return float(
+    return scale * float(
         optimize.minimize(
             value, start, jac=gradient, hess=hessian, method="trust-exact"
         ).fun
