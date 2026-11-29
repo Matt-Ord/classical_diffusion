@@ -8,7 +8,10 @@ import numpy as np
 from classical_diffusion.simulation import IsfResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from classical_diffusion.langevin._system import PeriodicSystem
+    from classical_diffusion.simulation import TimeSpan
     from classical_diffusion.system import UnitSystem
 
 
@@ -112,19 +115,17 @@ def select_modes(
     return rates[:count], amplitudes[:count]
 
 
-def get_long_time_isf(
-    slow_modes: SlowModes, times: np.ndarray[Any, np.dtype[np.float64]]
-) -> IsfResult:
-    """Get the ISF of the slow modes alone, sum_j a_j exp(lambda_j t), at the times in the units of the system.
+def get_long_time_isf(slow_modes: SlowModes, time_span: TimeSpan) -> IsfResult:
+    """Get the ISF of the slow modes alone, sum_j a_j exp(lambda_j |t|), conjugated at t < 0, at the times in the units of the system.
 
     It is the ISF once the faster modes have decayed: for the ISF at every
     time, use `solve_isf`.
     """
-    folded = fold_times(times)
-    isf = np.exp(np.outer(folded.magnitudes, slow_modes.rates)) @ slow_modes.amplitudes
+    magnitudes, unfold = fold_times(time_span.times)
+    isf = np.exp(np.outer(magnitudes, slow_modes.rates)) @ slow_modes.amplitudes
     return IsfResult(
-        times=folded.times,
-        isf=folded.hermitian(isf),
+        times=time_span.times,
+        isf=unfold(isf, hermitian=True),
         delta_k=slow_modes.delta_k,
         units=slow_modes.system.units,
     )
@@ -138,42 +139,18 @@ def get_unit_vector_along_direction(
     return unit / np.linalg.norm(unit)
 
 
-@dataclass(frozen=True, kw_only=True)
-class _FoldedTimes:
-    """Any real times, in any order, as the magnitudes |t| to evolve to, unique and increasing from zero."""
+def fold_times(
+    times: np.ndarray[Any, np.dtype[np.float64]],
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], Callable[..., np.ndarray]]:
+    """Get the distinct |t| and zero, increasing, at which to find a quantity even in t (or with f(-t) = f(t)^*), and the function which takes its values there to the times.
 
-    times: np.ndarray[Any, np.dtype[np.float64]]
-    """The times asked for."""
-    magnitudes: np.ndarray[Any, np.dtype[np.float64]]
-    """The unique |t| and zero, increasing."""
-    index: np.ndarray[Any, np.dtype[np.int64]]
-    """The index in magnitudes of each |t|."""
-
-    def even(self, values: np.ndarray) -> np.ndarray:
-        """Get a quantity even in t at the times, from its values at the magnitudes."""
-        return values[self.index]
-
-    def hermitian(self, values: np.ndarray) -> np.ndarray:
-        """Get a correlation with f(-t) = f(t)^* at the times, from its values at the magnitudes."""
-        out = values[self.index]
-        return np.where(self.times < 0, np.conj(out), out)
-
-
-def fold_times(times: np.ndarray[Any, np.dtype[np.float64]]) -> _FoldedTimes:
-    """Fold any real times onto the magnitudes from zero (`_FoldedTimes`).
-
-    For times which increase from zero the magnitudes are the times themselves.
-
-    Raises
-    ------
-    ValueError
-        If the times are not a one dimensional array of finite numbers.
+    unfold(values) gives an even quantity at the times, and
+    unfold(values, hermitian=True) a correlation, conjugated at t < 0.
     """
-    times = np.asarray(times, dtype=np.float64)
-    if times.ndim != 1 or not np.all(np.isfinite(times)):
-        msg = "The times must be a one dimensional array of finite numbers"
-        raise ValueError(msg)
-    magnitudes, index = np.unique(
-        np.abs(np.concatenate([[0.0], times])), return_inverse=True
-    )
-    return _FoldedTimes(times=times, magnitudes=magnitudes, index=index[1:])
+    magnitudes, index = np.unique(np.abs(np.append(0.0, times)), return_inverse=True)
+
+    def unfold(values: np.ndarray, *, hermitian: bool = False) -> np.ndarray:
+        out = np.asarray(values)[index[1:]]
+        return np.where(times < 0, np.conj(out), out) if hermitian else out
+
+    return magnitudes, unfold

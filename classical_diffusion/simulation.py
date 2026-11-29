@@ -180,3 +180,8 @@ class TimeSpan:
     t_start: float = 0
     t_end: float
     n_steps: int = field(metadata={"static": True})
+
+    @property
+    def times(self) -> np.ndarray[Any, np.dtype[np.float64]]:
+        """The n_steps + 1 times from t_start to t_end."""
+        return np.linspace(self.t_start, self.t_end, self.n_steps + 1)

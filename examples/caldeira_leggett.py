@@ -80,7 +80,8 @@ def _finish(ax: Axes, lines: list[Line2D], t_end: float) -> None:
 def _plot_isf_and_msd(t_end: float, name: str, mass: float) -> None:
     """Plot the ISF and mean square displacement of the quantum and classical particle, to t_end in units of 1 / gamma."""
     system = _get_system(mass)
-    times = np.linspace(0, t_end, 201)
+    time_span = TimeSpan(t_end=t_end, n_steps=200)
+    times = time_span.times
     # The trajectories run to twice t_end, so that every lag up to t_end
     # averages many pairs of times
     classical = solve_ensemble(
@@ -95,7 +96,7 @@ def _plot_isf_and_msd(t_end: float, name: str, mass: float) -> None:
     delta_k = (0.4 * 2 * np.pi / system.delta_x,)
     fig, ax = get_fancy_figure()
     _, ax, quantum, _ = plot_isf(
-        solve_isf(system, delta_k, times), ax=ax, measure="real"
+        solve_isf(system, delta_k, time_span), ax=ax, measure="real"
     )
     _, ax, langevin, _ = plot_isf(get_isf(classical, delta_k), ax=ax, measure="real")
     quantum.set_label("Caldeira-Leggett")
@@ -108,7 +109,7 @@ def _plot_isf_and_msd(t_end: float, name: str, mass: float) -> None:
     fig.savefig(f"examples/caldeira_leggett.isf_{name}.pdf")
 
     fig, ax = get_fancy_figure()
-    (quantum,) = ax.plot(times, solve_rms(system, times).mean_square)
+    (quantum,) = ax.plot(times, solve_rms(system, time_span).mean_square)
     quantum.set_label("Caldeira-Leggett")
     lags = np.arange(0, len(classical.times) // 2 + 1, 5)
     msd, error = _get_pairwise_msd(np.asarray(classical.x_points)[:, 0, :], lags)

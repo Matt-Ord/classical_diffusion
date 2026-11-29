@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion.langevin._system import PeriodicSystem
+    from classical_diffusion.simulation import TimeSpan
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -538,7 +539,7 @@ def _warn_friction(system: PeriodicSystem) -> None:
 def solve_isf(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: np.ndarray[Any, np.dtype[np.float64]],
+    time_span: TimeSpan,
     *,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
     evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
@@ -574,10 +575,9 @@ def solve_isf(
         The periodic system. Its friction is isotropic.
     delta_k
         The scattering wavevector, in the units of the system.
-    times
-        The times of the ISF, in the units of the system: any real times, in
-        any order. The ISF is evolved once, to each |t|, so negative times
-        cost nothing more.
+    time_span
+        The times of the ISF, in the units of the system, from any t_start
+        (the ISF at t < 0 is the conjugate of that at |t|).
     config
         The basis and linear solves, see `CaldeiraLeggettConfig`.
     evolution_config
@@ -594,7 +594,7 @@ def solve_isf(
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
         overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
     """  # ruff:ignore[docstring-extraneous-exception]
-    folded = fold_times(times)
+    magnitudes, unfold = fold_times(time_span.times)
     _warn_friction(system)
     sector = _get_sector(system, delta_k, config)
     # Tr[O^dagger X(t)] by two-sided Lanczos, less the steady state where
@@ -603,7 +603,7 @@ def solve_isf(
         sector.eigen,
         jnp.asarray(sector.initial),
         jnp.asarray(sector.observable),
-        system.units.time_into(folded.magnitudes, sector.model.units),
+        system.units.time_into(magnitudes, sector.model.units),
         config=evolution_config,
         steady_state=None
         if sector.steady_state is None
@@ -612,8 +612,8 @@ def solve_isf(
     # The ISF at exactly the given times, rather than at their round trip
     # through the natural units
     return IsfResult(
-        times=folded.times,
-        isf=folded.hermitian(evolution.values),
+        times=time_span.times,
+        isf=unfold(evolution.values, hermitian=True),
         delta_k=delta_k,
         units=system.units,
     )
@@ -783,7 +783,7 @@ def _get_derivative(
 @timed
 def solve_rms(
     system: PeriodicSystem,
-    times: np.ndarray[Any, np.dtype[np.float64]],
+    time_span: TimeSpan,
     *,
     direction: tuple[float, ...] | None = None,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
@@ -803,9 +803,9 @@ def solve_rms(
     ----------
     system
         The periodic system. Its friction is isotropic.
-    times
-        The times, in the units of the system: any real times, in any order.
-        The mean square displacement is even in t.
+    time_span
+        The times, in the units of the system, from any t_start (the mean
+        square displacement is even in t).
     direction
         The direction along which x is measured, by default the first axis.
     config
@@ -824,7 +824,7 @@ def solve_rms(
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
         overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
     """  # ruff:ignore[docstring-extraneous-exception]
-    folded = fold_times(times)
+    magnitudes, unfold = fold_times(time_span.times)
     _warn_friction(system)
     state = _get_state(system, config, direction)
     model, bands, rho = state.model, state.bands, state.density_matrix
@@ -834,7 +834,7 @@ def solve_rms(
         get_eigen(operators),
         derivative,
         rho,
-        system.units.time_into(folded.magnitudes, model.units),
+        system.units.time_into(magnitudes, model.units),
         direction=tuple(unit),
         units=model.units,
         config=config,
@@ -842,9 +842,9 @@ def solve_rms(
     )
     length = model.units.length_into(1.0, system.units)
     return RmsResult(
-        times=folded.times,
+        times=time_span.times,
         # Even in t, as <(x(-t) - x(0))^2> = <(x(0) - x(t))^2> in the steady state
-        mean_square=folded.even(result.mean_square) * length**2,
+        mean_square=unfold(result.mean_square) * length**2,
         direction=tuple(unit),
         units=system.units,
     )

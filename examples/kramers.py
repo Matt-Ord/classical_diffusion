@@ -10,6 +10,7 @@ from classical_diffusion.kramers import (
 )
 from classical_diffusion.langevin import LITHIUM_COPPER_SYSTEM_1D, PeriodicSystem
 from classical_diffusion.plot import get_fancy_figure
+from classical_diffusion.simulation import TimeSpan
 
 
 def _with_friction(system: PeriodicSystem, gamma: float) -> PeriodicSystem:
@@ -29,18 +30,19 @@ def main() -> None:
     system = LITHIUM_COPPER_SYSTEM_1D
     spacing = float(np.linalg.norm(system.lattice_vectors))
     delta_k = (0.25 * 2 * np.pi / spacing,)
-    times = np.linspace(0, 20e-12, 401)
+    time_span = TimeSpan(t_end=20e-12, n_steps=400)
+    times = time_span.times
 
     fig, ax = get_fancy_figure()
     for factor in (0.1, 1.0, 10.0):
         frictional = _with_friction(system, factor * system.gamma)
-        result = solve_isf(frictional, delta_k, times)
+        result = solve_isf(frictional, delta_k, time_span)
         (line,) = ax.plot(times * 1e12, result.isf.real)
         line.set_label(rf"Kramers, $\gamma = {factor:g}\,\gamma_0$")
         diffusion = get_diffusion_constant(frictional)
         print(f"gamma = {factor:g} gamma_0: D = {diffusion:.6e} m^2/s")
     overdamped = _with_friction(system, 10 * system.gamma)
-    result = solve_isf_overdamped(overdamped, delta_k, times)
+    result = solve_isf_overdamped(overdamped, delta_k, time_span)
     (line,) = ax.plot(times * 1e12, result.isf.real, linestyle="--")
     line.set_label(r"Smoluchowski, $\gamma = 10\,\gamma_0$")
     print(

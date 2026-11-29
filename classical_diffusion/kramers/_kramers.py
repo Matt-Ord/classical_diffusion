@@ -62,6 +62,7 @@ if TYPE_CHECKING:
 
     from classical_diffusion._results import Selection
     from classical_diffusion.langevin._system import PeriodicSystem
+    from classical_diffusion.simulation import TimeSpan
 
 _SHIFT = 1.0
 """The shift sigma of the shift-invert Arnoldi method, in units of the thermal velocity over the length unit."""
@@ -413,7 +414,7 @@ def _check_friction(model: Model) -> None:
 def solve_isf(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: np.ndarray[Any, np.dtype[np.float64]],
+    time_span: TimeSpan,
     *,
     config: KramersConfig = DEFAULT_CONFIG,
 ) -> IsfResult:
@@ -436,28 +437,26 @@ def solve_isf(
         The periodic system.
     delta_k
         The scattering wavevector, in the units of the system.
-    times
-        The times of the ISF, in the units of the system: any real times, in
-        any order. The classical ISF is real and even in t, so it is found
-        once, at each |t|.
+    time_span
+        The times of the ISF, in the units of the system, from any t_start
+        (the ISF at t < 0 is the conjugate of that at |t|).
     config
         The convergence, see `KramersConfig`.
 
     Raises
     ------
     ValueError
-        If the times are not a one dimensional array of finite numbers, or
-        the friction is not positive.
+        If the friction is not positive.
     """  # ruff:ignore[docstring-extraneous-exception]
-    folded = fold_times(times)
+    magnitudes, unfold = fold_times(time_span.times)
     model = build_model(system)
-    natural = system.units.time_into(folded.magnitudes, model.units)
+    natural = system.units.time_into(magnitudes, model.units)
     scaled = scaled_delta_k(system, model, delta_k)
     _check_friction(model)
     isf = _get_isf(model, scaled, natural, config)
     return IsfResult(
-        times=folded.times,
-        isf=folded.hermitian(isf),
+        times=time_span.times,
+        isf=unfold(isf, hermitian=True),
         delta_k=delta_k,
         units=system.units,
     )
@@ -696,7 +695,7 @@ def get_diffusion_constant(
 @timed
 def solve_rms(
     system: PeriodicSystem,
-    times: np.ndarray[Any, np.dtype[np.float64]],
+    time_span: TimeSpan,
     *,
     direction: tuple[float, ...] | None = None,
     config: KramersConfig = DEFAULT_CONFIG,
@@ -712,9 +711,9 @@ def solve_rms(
     ----------
     system
         The periodic system.
-    times
-        The times, in the units of the system: any real times, in any order.
-        The mean square displacement is even in t.
+    time_span
+        The times, in the units of the system, from any t_start (the mean
+        square displacement is even in t).
     direction
         The direction along which x is measured, by default the first axis.
     config
@@ -723,19 +722,18 @@ def solve_rms(
     Raises
     ------
     ValueError
-        If the times are not a one dimensional array of finite numbers, or
-        the friction is not positive.
+        If the friction is not positive.
     """  # ruff:ignore[docstring-extraneous-exception]
-    folded = fold_times(times)
+    magnitudes, unfold = fold_times(time_span.times)
     model = build_model(system)
-    natural = system.units.time_into(folded.magnitudes, model.units)
+    natural = system.units.time_into(magnitudes, model.units)
     unit = get_unit_vector_along_direction(model.n_dim, direction)
     length = model.units.length_into(1.0, system.units)
     if len(natural) == 1:
         # Only t = 0
         return RmsResult(
-            times=folded.times,
-            mean_square=folded.even(np.zeros(1)),
+            times=time_span.times,
+            mean_square=unfold(np.zeros(1)),
             direction=tuple(unit),
             units=system.units,
         )
@@ -785,8 +783,8 @@ def solve_rms(
         config.tol,
     )
     return RmsResult(
-        times=folded.times,
-        mean_square=folded.even(mean_square) * length**2,
+        times=time_span.times,
+        mean_square=unfold(mean_square) * length**2,
         direction=tuple(unit),
         units=system.units,
     )
