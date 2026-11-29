@@ -1,4 +1,5 @@
 # cspell: ignore rint Hermiticity polyfit
+import contextlib
 import dataclasses
 import itertools
 import warnings
@@ -64,7 +65,6 @@ from classical_diffusion.simulation import IsfResult
 from classical_diffusion.util import cached, timed
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
 
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.simulation import TimeSpan
@@ -114,41 +114,6 @@ def get_steady_state(
     return _get_basis(system, config, None, None)
 
 
-_START = 12.0
-"""The first cutoff of the bands, in k_B T above the saddle or the ground state (`Model.cutoff`).
-
-Each try costs a steady state and a linear solve, and the cutoffs chosen
-for hydrogen, lithium and sodium on Cu(111) in 1D and 2D are 12-30 k_B T.
-"""
-_PLANE_WAVE_FACTOR = 2.5
-"""The first plane wave factor (`Model.plane_wave_factor`), raised by 1.5 if the plane waves are what limit D."""
-_STEP = 10.0
-"""The least factor by which each raise aims to lower the population at the edge of the basis (`_get_basis`)."""
-_RATE = 0.5
-"""The largest ratio of the changes of D over the last two raises at which the convergence of D is trusted, and the least factor by which the last raise is then taken to have lowered the error of D (`_get_basis`)."""
-_CONTRACTION = 3.0
-"""The least factor by which each of the last two raises must have lowered the population at the edge of the basis for the changes of D to measure its convergence (`_get_basis`)."""
-_DRIFT = 10.0
-"""The most by which the change of D may fall faster than the population at the edge, over the last two raises, for the changes to measure the convergence of D (`_get_basis`).
-
-The error of D falls with the population at the edge, at a ratio which
-drifts by at most 3 as the population falls by 4 decades (`~/cd-agents/adaptive`).
-A raise which adds only one of a pair of nearly degenerate bands lowers
-the population at the edge but leaves D, and its error, nearly unchanged:
-for lithium at 100 K over a barrier of 130 meV, D changed by 6e-8 from 21
-to 22 bands where its error was 9e-7 (and 1e-8 at 23 bands).
-"""
-_QUIET = 4.0
-"""The factor below config.basis_tol of each of the last two changes of D at which the last basis is accepted even where the convergence is too uneven to bound its error (`_get_basis`).
-
-On the DFT potential of hydrogen on Cu(111) the population at the edge
-falls unevenly (raises add one of a pair of nearly degenerate bands), and D
-changes by about 1e-5 in no clear order, so no three tries show a rate;
-D changed by under 2.5e-5 per raise from 45 k_B T above the saddle.
-"""
-_MAX_TRIES = 20
-
-
 def _get_edge(
     bands: Bands, density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
 ) -> tuple[float, float]:
@@ -168,14 +133,15 @@ def _get_edge(
 def _get_growth(
     energies: np.ndarray[Any, np.dtype[np.float64]],
     population: np.ndarray[Any, np.dtype[np.float64]],
-    factor: float,
 ) -> float:
-    """Get how far to raise the cutoff (k_B T) to lower the population of the highest band by a factor.
+    """Get how far to raise the cutoff (k_B T) to lower the population of the highest band tenfold.
 
     The population falls about exponentially with the energy of the band,
     as exp(-E) in a Gibbs state, but more slowly where the friction mixes
     the bands: about exp(-0.44 E) for hydrogen on Cu(111). The rate is fitted
-    over the bands within 10 k_B T of the highest.
+    over the bands within 10 k_B T of the highest. A raise aimed at the change
+    of D per unit of population at the edge gave the same bases on 27 points
+    in 1D and 2D.
     """
     lowest = energies.min(axis=0)
     weight = np.abs(population.sum(axis=0))
@@ -183,177 +149,133 @@ def _get_growth(
     rate = 1.0
     if np.count_nonzero(near) > 2:  # ruff:ignore[magic-value-comparison]
         rate = -float(np.polyfit(lowest[near], np.log(weight[near]), 1)[0])
-    return max(np.log(factor) / float(np.clip(rate, 0.5, 2.0)), 2.0)
+    return max(np.log(10) / float(np.clip(rate, 0.5, 2.0)), 2.0)
 
 
-def _project_last(
-    tries: list[tuple[SteadyState, float]], bands: Bands
-) -> (
-    Callable[
-        [np.ndarray[Any, np.dtype[np.complex128]]],
-        np.ndarray[Any, np.dtype[np.complex128]],
-    ]
-    | None
-):
-    """Get the projection X -> W X W^dagger of states in the bands of the last try onto these bands (`get_basis_map`), or None if there is no last try or its plane waves are not all in this model's.
-
-    Each try's steady state and response are the initial guesses of the
-    next try's solves (`_get_basis`): the bands a raise adds hold little of
-    either, so the solves only find the correction they make. For Li on
-    Cu(111) in 2D it cut the applications of L of D from 2386 to 1427, and
-    the time from 192 s to 114 s; in 1D by 17-21% (more by 19% for a flat
-    potential, whose solves are cheap).
-    """
-    if not tries:
-        return None
-    last = tries[-1][0]
-    try:
-        overlap = get_basis_map(last.bands, bands)
-    except KeyError:
-        return None
-    return lambda x: overlap @ x @ overlap.conj().swapaxes(-1, -2)
-
-
-def _accept(
-    tries: list[tuple[SteadyState, float]],
-    changes: list[float],
+def _solve_try(
+    bands: Bands,
+    direction: tuple[float, ...] | None,
     config: CaldeiraLeggettConfig,
-) -> SteadyState | None:
-    """Get the smallest try within config.basis_tol by the last three tries (`_get_basis`), or None if they do not show it."""
-    if len(changes) != 2:  # ruff:ignore[magic-value-comparison]
-        return None
-    first, second = changes
-    edges = [edge for _, edge in tries[-3:]]
-    if (
-        second <= _RATE * first
-        and edges[0] >= _CONTRACTION * edges[1] >= _CONTRACTION**2 * edges[2]
-        and second * edges[0] >= first * edges[1] / _DRIFT
-    ):
-        # The error of the middle D, and of each try before it by its
-        # distance to the middle D
-        last, middle = tries[-1][0].diffusion, tries[-2][0].diffusion
-        bound = second / (1 - _RATE)
-        for state, _ in tries[:-1]:
-            error = bound + abs(state.diffusion - middle) / abs(last)
-            if error <= config.basis_tol:
-                return dataclasses.replace(state, error=error)
-    if max(changes) <= config.basis_tol / _QUIET:
-        # Too uneven to bound: the error is taken to be the sum of the last
-        # two changes
-        return dataclasses.replace(tries[-1][0], error=first + second)
-    return None
+    last: tuple[SteadyState, np.ndarray[Any, np.dtype[np.complex128]]] | None,
+    density_matrix: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
+) -> tuple[SteadyState, np.ndarray[Any, np.dtype[np.complex128]]]:
+    """Get the steady state (unless given) and D in the bands, and the response X_1 of D, from the steady state and response of the last try.
+
+    The last try's steady state and response, projected onto these bands
+    (X -> W X W^dagger, `get_basis_map`), are the initial guesses of the
+    solves: the bands a raise adds hold little of either, so the solves only
+    find the correction they make. For Li on Cu(111) in 2D it cut the
+    applications of L of D from 2386 to 1427, and the time from 192 s to
+    114 s; in 1D by 17-21%. There is no guess if the plane waves of the last
+    try are not all in these bands' model.
+    """
+    operators, derivative, _ = _get_derivative(bands, direction)
+    eigen = get_eigen(operators)
+    overlap = None
+    if last is not None:
+        with contextlib.suppress(KeyError):
+            overlap = get_basis_map(last[0].bands, bands)
+
+    def guess(
+        x: np.ndarray[Any, np.dtype[np.complex128]],
+    ) -> np.ndarray[Any, np.dtype[np.complex128]] | None:
+        if overlap is None:
+            return None
+        return overlap @ x @ overlap.conj().swapaxes(-1, -2)
+
+    if density_matrix is None:
+        density_matrix = get_band_steady_state(
+            operators,
+            eigen,
+            bands.energies,
+            config,
+            None if last is None else guess(last[0].density_matrix),
+        )
+    diffusion, response = get_diffusion_coefficient(
+        operators,
+        eigen,
+        derivative,
+        density_matrix,
+        config=config,
+        initial_response=None if last is None else guess(last[1]),
+    )
+    state = SteadyState(
+        bands=bands, density_matrix=density_matrix, diffusion=diffusion, error=np.inf
+    )
+    return state, response
 
 
-def _get_basis(  # ruff:ignore[too-many-locals]
+def _get_raised_basis(
+    state: SteadyState, energies: np.ndarray[Any, np.dtype[np.float64]]
+) -> tuple[float, float]:
+    """Get the (cutoff, plane wave factor) of the next try: the plane waves raised by 1.5 if they hold more of the population at the edge (`_get_edge`), and otherwise the cutoff (`_get_growth`)."""
+    model = state.model
+    top, plane_waves = _get_edge(state.bands, state.density_matrix)
+    if plane_waves > top:
+        return model.cutoff, 1.5 * model.plane_wave_factor
+    population = np.real(np.einsum("kaa->ka", state.density_matrix))
+    growth = _get_growth(state.bands.energies, population)
+    return get_next_cutoff(model, energies, model.cutoff + growth), (
+        model.plane_wave_factor
+    )
+
+
+def _get_basis(
     system: PeriodicSystem,
     config: CaldeiraLeggettConfig,
     direction: tuple[float, ...] | None,
     start: SteadyState | None,
 ) -> SteadyState:
-    """Get the steady state in bands whose error in D along the direction (by default the first axis) the change of D in larger bases shows to be below config.basis_tol.
+    """Get the steady state in bands whose D along the direction (by default the first axis) the next two larger bases change by under a quarter of config.basis_tol.
 
-    From a cutoff of _START above the saddle (or the basis of start), each
-    try raises the basis and finds the steady state and D. The tries are
-    checked on D itself, not on a model of its error. With three tries whose
-    D change by c_1 and then c_2 (relative to D), D converges at the rate
-    r = c_2 / c_1 if r <= _RATE, each raise lowered the population at the
-    edge (`_get_edge`) by _CONTRACTION, and D did not converge more than
-    _DRIFT times faster than that population fell (a raise which adds one
-    of a pair of nearly degenerate bands leaves D unchanged, which is not
-    convergence). The last raise is then taken to have lowered the error by
-    _RATE or more (it lowered it by 0.27 where r was 0.005, for hydrogen at
-    100 K), so the error of the middle D is at most c_2 / (1 - _RATE), and
-    that of each try before it at most that plus its distance to the middle
-    D. The smallest basis within the tolerance is returned with its error.
-    Where the convergence is too uneven for that, the last basis is
-    returned once each of the last two changes is below config.basis_tol /
-    _QUIET, with the sum of the two as its error (an estimate, not a bound).
-    Each raise lowers the population at the edge by _STEP, or by as much as
-    the change of D per unit of population at the edge says the next basis
-    needs to be within a quarter of the tolerance. The plane waves are
-    raised if they hold more of the population at the edge, and otherwise
-    the cutoff (`_get_growth`).
+    From a cutoff of 12 k_B T above the saddle and a plane wave factor of
+    2.5 (or the basis of start), each try raises the basis
+    (`_get_raised_basis`) and finds the steady state and D. Once each of the
+    last two changes of D (relative to D) is below config.basis_tol / 4, the
+    second to last basis is returned, with the sum of the two changes as its
+    error (an estimate, not a bound). Two changes, not one, because a raise
+    which adds only one of a pair of nearly degenerate bands leaves D nearly
+    unchanged while its error is still large: on the DFT potential of
+    hydrogen on Cu(111) D changes by about 1e-5 per raise in no clear order.
+    The second to last basis, not the last, because the change to the last
+    checks its error. Against a reference at a tolerance of 1e-6, on 27
+    points in 1D and 2D, the largest error was 1.4e-5 at a tolerance of 1e-4.
 
     Raises
     ------
     RuntimeError
-        If no basis is confirmed within _MAX_TRIES tries.
+        If no basis is confirmed within 20 tries.
     """
-    cutoff = _START if start is None else start.model.cutoff
-    factor = _PLANE_WAVE_FACTOR if start is None else start.model.plane_wave_factor
-    tries: list[tuple[SteadyState, float]] = []
-    # The response X_1 of the last try, the initial guess of the next
-    response = None
-    for _ in range(_MAX_TRIES):
-        if not tries and start is not None:
-            model, bands, density_matrix = (
-                start.model,
-                start.bands,
-                start.density_matrix,
-            )
-            energies = get_energies(model)
-        else:
-            model = build_model(system, config, cutoff=cutoff, plane_wave_factor=factor)
-            energies = get_energies(model)
-            bands = get_bands(model, energies)
-        operators, derivative, _ = _get_derivative(bands, direction)
-        eigen = get_eigen(operators)
-        guess = _project_last(tries, bands)
-        if tries or start is None:
-            density_matrix = get_band_steady_state(
-                operators,
-                eigen,
-                bands.energies,
-                config,
-                None if guess is None else guess(tries[-1][0].density_matrix),
-            )
-        diffusion, response = get_diffusion_coefficient(
-            operators,
-            eigen,
-            derivative,
-            density_matrix,
-            config=config,
-            initial_response=None
-            if guess is None or response is None
-            else guess(response),
+    cutoff = 12.0 if start is None else start.model.cutoff
+    factor = 2.5 if start is None else start.model.plane_wave_factor
+    tries: list[SteadyState] = []
+    last = None
+    for _ in range(20):
+        reused = start if not tries else None
+        model = (
+            build_model(system, config, cutoff=cutoff, plane_wave_factor=factor)
+            if reused is None
+            else reused.model
         )
-        top, plane_waves = _get_edge(bands, density_matrix)
-        tries.append(
-            (
-                SteadyState(
-                    bands=bands,
-                    density_matrix=density_matrix,
-                    diffusion=diffusion,
-                    error=np.inf,
-                ),
-                top + plane_waves,
-            )
+        energies = get_energies(model)
+        state, response = _solve_try(
+            get_bands(model, energies) if reused is None else reused.bands,
+            direction,
+            config,
+            last,
+            None if reused is None else reused.density_matrix,
         )
+        tries.append(state)
+        last = (state, response)
         changes = [
-            abs(b.diffusion - a.diffusion) / max(abs(diffusion), 1e-300)
-            for (a, _), (b, _) in itertools.pairwise(tries[-3:])
+            abs(b.diffusion - a.diffusion) / max(abs(state.diffusion), 1e-300)
+            for a, b in itertools.pairwise(tries[-3:])
         ]
-        target = _STEP
-        accepted = _accept(tries, changes, config)
-        if accepted is not None:
-            return accepted
-        if changes:
-            # The error of this D, if it is the change per unit of edge
-            error = changes[-1] * tries[-1][1] / max(tries[-2][1], 1e-300)
-            target = max(_STEP, 4 * error / config.basis_tol)
-        if plane_waves > top:
-            factor *= 1.5
-            continue
-        cutoff = get_next_cutoff(
-            model,
-            energies,
-            cutoff
-            + _get_growth(
-                bands.energies, np.real(np.einsum("kaa->ka", density_matrix)), target
-            ),
-        )
+        if len(changes) == 2 and max(changes) <= config.basis_tol / 4:  # ruff:ignore[magic-value-comparison]
+            return dataclasses.replace(tries[-2], error=sum(changes))
+        cutoff, factor = _get_raised_basis(state, energies)
     msg = (
-        f"No basis confirmed D to {config.basis_tol:.0e} within {_MAX_TRIES} tries:"
+        f"No basis confirmed D to {config.basis_tol:.0e} within 20 tries:"
         " D did not converge, which it cannot if it is below the round off of"
         " the linear solves (linear_rtol D_free)"
     )
@@ -422,7 +344,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     Raises
     ------
     RuntimeError
-        If the loss is not below the tolerance after _MAX_TRIES tries.
+        If the loss is not below the tolerance after 20 tries.
     """
     # The distance from a point of the grid of crystal momenta, in units of its spacing, below which dK is on it (`_get_sector`).
     on_grid = 1e-9
@@ -447,7 +369,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     )
     shifted_index = get_shifted_momentum_index(model, shift)
     last: tuple[float, float] | None = None
-    for _ in range(_MAX_TRIES):
+    for _ in range(20):
         # S[kappa] = <kappa - dK, m| e^{-i dK x} |kappa, n>, and the block
         # (kappa - dK, kappa) of rho e^{-i dK x} is rho[kappa - dK] S[kappa]
         scattering = get_shift_operator(bands, shift)
