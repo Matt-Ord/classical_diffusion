@@ -195,7 +195,6 @@ def get_rms(  # ruff:ignore[too-many-arguments]
     units: UnitSystem,
     config: CaldeiraLeggettConfig,
     evolution_config: EvolutionConfig,
-    response: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
 ) -> RmsResult:
     """Get the mean square displacement <(x(t) - x(0))^2> along a direction, at the times from zero.
 
@@ -218,16 +217,11 @@ def get_rms(  # ruff:ignore[too-many-arguments]
 
     Only the last term evolves, from a state which decays, as for an ISF
     (`get_reduced_evolution`), rather than the growing integral. It costs two
-    linear solves and one evolution, or one solve if X_1 (response) is
-    given.
+    linear solves and one evolution.
     """
     twist = _get_twist(operators, derivative, steady_state)
     rho = jnp.asarray(steady_state)
-    first = (
-        _get_response(eigen, twist.drift, rho, config)
-        if response is None
-        else jnp.asarray(response)
-    )
+    first = _get_response(eigen, twist.drift, rho, config)
     second = _get_response(eigen, first, rho, config)
     diffusion = _get_diffusion_from_response(twist, first)
     decay = get_reduced_evolution(

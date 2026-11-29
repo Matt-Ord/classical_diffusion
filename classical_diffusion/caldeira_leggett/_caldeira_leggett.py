@@ -85,8 +85,6 @@ class SteadyState:
     """The density matrix in the basis of the bands, (n_crystal_momenta, n_bands, n_bands)."""
     diffusion: float
     """D along the first axis (`get_diffusion_coefficient`), in the natural units."""
-    response: np.ndarray[Any, np.dtype[np.complex128]]
-    """The response X_1 = L_0^+ L_1 rho_ss from which D is found, which the mean square displacement also needs."""
     error: float
     """The error of D from the basis, relative to D, measured by the change of D in larger bases (`_get_basis`)."""
 
@@ -280,6 +278,8 @@ def _get_basis(  # ruff:ignore[too-many-locals]
     cutoff = _START if start is None else start.model.cutoff
     factor = _PLANE_WAVE_FACTOR if start is None else start.model.plane_wave_factor
     tries: list[tuple[SteadyState, float]] = []
+    # The response X_1 of the last try, the initial guess of the next
+    response = None
     for _ in range(_MAX_TRIES):
         if not tries and start is not None:
             model, bands, density_matrix = (
@@ -309,7 +309,9 @@ def _get_basis(  # ruff:ignore[too-many-locals]
             derivative,
             density_matrix,
             config=config,
-            initial_response=None if guess is None else guess(tries[-1][0].response),
+            initial_response=None
+            if guess is None or response is None
+            else guess(response),
         )
         top, plane_waves = _get_edge(model, bands, density_matrix)
         tries.append(
@@ -319,7 +321,6 @@ def _get_basis(  # ruff:ignore[too-many-locals]
                     bands=bands,
                     density_matrix=density_matrix,
                     diffusion=diffusion,
-                    response=response,
                     error=np.inf,
                 ),
                 top + plane_waves,
@@ -745,7 +746,7 @@ def _get_state(
     config: CaldeiraLeggettConfig,
     direction: tuple[float, ...] | None,
 ) -> SteadyState:
-    """Get the steady state with D and its response along the direction, in bands which give that D to config.basis_tol.
+    """Get the steady state with D along the direction, in bands which give that D to config.basis_tol.
 
     The steady state finds them along the first axis. Along another, D can
     be far smaller (across the rows of an fcc(110) surface), so it is
@@ -793,7 +794,7 @@ def solve_rms(
     second derivative of the ISF at dK = 0, so it is that of the infinite
     surface with no bias from a finite dK (`get_rms`). Its slope at long
     times is 2 D (`get_diffusion_constant`). It costs a linear solve and
-    one evolution, as for an ISF, beyond the response which gives D.
+    two linear solves and one evolution.
 
     Parameters
     ----------
@@ -835,7 +836,6 @@ def solve_rms(
         units=model.units,
         config=config,
         evolution_config=evolution_config,
-        response=state.response,
     )
     length = model.units.length_into(1.0, system.units)
     return RmsResult(
