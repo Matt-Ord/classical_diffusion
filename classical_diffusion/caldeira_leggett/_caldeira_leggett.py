@@ -34,8 +34,15 @@ from classical_diffusion.caldeira_leggett._config import (
     CaldeiraLeggettConfig,
     EvolutionConfig,
 )
-from classical_diffusion.caldeira_leggett._evolution import get_measurement
-from classical_diffusion.caldeira_leggett._linear import get_eigen_liouvillian, to_eigen
+from classical_diffusion.caldeira_leggett._evolution import (
+    get_measurement,
+    get_reduced_evolution,
+)
+from classical_diffusion.caldeira_leggett._linear import (
+    EigenLiouvillian,
+    get_eigen_liouvillian,
+    to_eigen,
+)
 from classical_diffusion.caldeira_leggett._liouvillian import (
     Operators,
     get_couplings,
@@ -48,7 +55,7 @@ from classical_diffusion.caldeira_leggett._model import Model, build_model
 from classical_diffusion.caldeira_leggett._slow_modes import find_slow_modes
 from classical_diffusion.caldeira_leggett._solver import (
     get_diffusion_coefficient,
-    get_isf,
+    get_eigen,
     get_rms,
 )
 from classical_diffusion.caldeira_leggett._solver import (
@@ -60,7 +67,6 @@ from classical_diffusion.util import cached, timed
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from classical_diffusion.caldeira_leggett._liouvillian import Liouvillian
     from classical_diffusion.caldeira_leggett._model import (
         ComplexArray,
         FloatArray,
@@ -275,20 +281,23 @@ def _get_basis(  # ruff:ignore[too-many-locals]
             energies = get_energies(model)
             bands = get_bands(model, energies)
         operators, derivative, _ = _get_derivative(model, bands, direction)
+        eigen = get_eigen(operators)
         guess = _project_last(tries, model, bands)
         if tries or start is None:
             density = get_band_steady_state(
                 operators,
+                eigen,
                 bands.energies,
                 config,
                 None if guess is None else guess(tries[-1][0].density),
             )
         diffusion, response = get_diffusion_coefficient(
             operators,
+            eigen,
             derivative,
             density,
-            config,
-            None if guess is None else guess(tries[-1][0].response),
+            config=config,
+            initial_response=None if guess is None else guess(tries[-1][0].response),
         )
         top, plane_waves = _get_edge(model, bands, density)
         tries.append(
@@ -340,7 +349,8 @@ class _Sector:
     """The ISF at dK as Tr[O^dagger exp(L t) X_0], in the natural units of the model."""
 
     model: Model
-    liouvillian: Liouvillian
+    eigen: EigenLiouvillian
+    """L, in its eigenvectors (`get_eigen_liouvillian`)."""
     initial: ComplexArray
     """X_0."""
     observable: ComplexArray
@@ -455,11 +465,13 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         steady_state = (
             state.density
             if model is state.model
-            else get_band_steady_state(operators, bands.energies, config)
+            else get_band_steady_state(
+                operators, get_eigen(operators), bands.energies, config
+            )
         )
     return _Sector(
         model=model,
-        liouvillian=get_liouvillian(operators, bra, shifted_kappa),
+        eigen=get_eigen_liouvillian(get_liouvillian(operators, bra, shifted_kappa)),
         initial=initial,
         observable=scattering,
         delta_k=scaled,
@@ -567,21 +579,23 @@ def solve_isf(
     folded = fold_times(times)
     _warn_friction(system)
     sector = _get_sector(system, delta_k, config)
-    result = get_isf(
-        sector.liouvillian,
-        sector.initial,
-        sector.observable,
+    # Tr[O^dagger X(t)] by two-sided Lanczos, less the steady state where
+    # the Liouvillian preserves the trace (`get_reduced_evolution`)
+    evolution = get_reduced_evolution(
+        sector.eigen,
+        jnp.asarray(sector.initial),
+        jnp.asarray(sector.observable),
         system.units.time_into(folded.magnitudes, sector.model.units),
-        delta_k=tuple(sector.delta_k),
-        units=sector.model.units,
-        isf_config=isf_config,
-        steady_state=sector.steady_state,
+        config=isf_config,
+        steady_state=None
+        if sector.steady_state is None
+        else jnp.asarray(sector.steady_state),
     )
     # The ISF at exactly the given times, rather than at their round trip
     # through the natural units
     return IsfResult(
         times=folded.times,
-        isf=folded.hermitian(result.isf),
+        isf=folded.hermitian(evolution.values),
         delta_k=delta_k,
         units=system.units,
     )
@@ -650,7 +664,7 @@ def get_slow_modes(
             rates=np.zeros(0, complex),
             amplitudes=np.zeros(0, complex),
         )
-    eigen = get_eigen_liouvillian(sector.liouvillian)
+    eigen = sector.eigen
     start = to_eigen(eigen, jnp.asarray(sector.initial))
     measurement = get_measurement(eigen, jnp.asarray(sector.observable))
     friction = _get_friction(system, sector.model)
@@ -798,6 +812,7 @@ def solve_rms(
     operators, derivative, unit = _get_derivative(model, bands, direction)
     result = get_rms(
         operators,
+        get_eigen(operators),
         derivative,
         rho,
         system.units.time_into(folded.magnitudes, model.units),

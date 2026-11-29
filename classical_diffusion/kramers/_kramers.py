@@ -25,7 +25,7 @@ from classical_diffusion.kramers._krylov import (
     get_modal_sum,
     get_slow_pairs,
 )
-from classical_diffusion.kramers._lu import SparseFactor, factorize, on_cpu, solve
+from classical_diffusion.kramers._lu import factorize, on_cpu, solve
 from classical_diffusion.kramers._model import (
     Model,
     build_model,
@@ -37,7 +37,15 @@ from classical_diffusion.kramers._overdamped import (
     get_slow_window_modes,
     scaled_delta_k,
 )
-from classical_diffusion.kramers._real import build_real_operator, get_start, is_even
+from classical_diffusion.kramers._real import (
+    build_real_operator,
+    get_hermite_indices,
+    get_momentum_reach,
+    get_parity,
+    get_start,
+    get_width,
+    is_even,
+)
 from classical_diffusion.kramers._smoluchowski import get_amplitude, get_grid_size
 from classical_diffusion.kramers._stepping import (
     MatrixFreeOperator,
@@ -135,50 +143,58 @@ def get_initial_diffusion_basis(model: Model, config: KramersConfig) -> Basis:
     )
 
 
-@dataclass(frozen=True, kw_only=True, eq=False)
-class _Problem:
-    """The operator of a basis, with its parity and the equilibrium amplitude."""
+def _is_stepped(model: Model) -> bool:
+    """Whether to step in time rather than factorise: the sparse LU fills in beyond one dimension."""
+    return model.n_dim > 1
 
-    operator: scipy.sparse.csr_array
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class _Problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)]:
+    """The real form of the Kramers operator in a basis, with its parity and the equilibrium amplitude.
+
+    The operator is a sparse matrix (`build_real_operator`), which the
+    solvers factorise in 1D, or a stencil (`build_matrix_free_operator`)
+    beyond, where its LU fills in and the solvers step in time
+    (`_is_stepped`): the same operator either way.
+    """
+
+    operator: O
     parity: FloatArray
+    """J of each unknown (`get_parity`)."""
     indices: IntArray
     width: float
     """The width of the Hermite functions (`get_width`)."""
     amplitude: FloatArray | ComplexArray
-    """w = e^{-V / 2} on the plane waves."""
+    """w = e^{-V / 2} on the plane waves: real for an even potential, and complex, for the doubled real form, otherwise (`is_even`)."""
 
     @property
     def norm(self) -> float:
         """<w|w>."""
         return float(np.vdot(self.amplitude, self.amplitude).real)
 
-    def factorize(self) -> SparseFactor:
-        """Get the sparse LU of shift - L, whose inverse is the operator of the Arnoldi method."""
-        shift = scipy.sparse.identity(self.operator.shape[0], format="csr") * _SHIFT
-        return factorize(shift - self.operator)
-
     def start(self, direction: FloatArray | None = None) -> FloatArray:
         """Get w psi_0(p), or e . p w psi_0(p) for a direction, in the real form (`get_start`)."""
         return get_start(self.indices, self.width, self.amplitude, direction)
 
 
-def _get_equilibrium(model: Model, vectors: IntArray) -> FloatArray | ComplexArray:
-    """Get w = e^{-V / 2} on the plane waves: real for an even potential, and complex, for the doubled real form, otherwise (`is_even`)."""
-    amplitude = get_amplitude(model, vectors, get_grid_size(vectors))
-    return amplitude.real if is_even(model) else amplitude
-
-
-def _build_problem(model: Model, basis: Basis, delta_k: FloatArray) -> _Problem:
+def _build_problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)](
+    model: Model,
+    basis: Basis,
+    delta_k: FloatArray,
+    build: Callable[[Model, IntArray, IntArray, float, FloatArray], O],
+) -> _Problem[O]:
+    """Get the problem of a basis, with its operator built as a sparse matrix or a stencil."""
     vectors = get_plane_waves_within(model, basis.radius)
-    operator, parity, indices, width = build_real_operator(
-        model, vectors, basis.max_order, delta_k
-    )
+    indices = get_hermite_indices(model.n_dim, basis.max_order)
+    width = get_width(basis.max_order, get_momentum_reach(model))
+    amplitude = get_amplitude(model, vectors, get_grid_size(vectors))
+    even = is_even(model)
     return _Problem(
-        operator=operator,
-        parity=parity,
+        operator=build(model, vectors, indices, width, delta_k),
+        parity=get_parity(indices, len(vectors), doubled=not even),
         indices=indices,
         width=width,
-        amplitude=_get_equilibrium(model, vectors),
+        amplitude=amplitude.real if even else amplitude,
     )
 
 
@@ -232,7 +248,7 @@ def _converge_basis[R](  # ruff:ignore[too-many-arguments]
 
 @on_cpu
 def _get_modes(
-    problem: _Problem,
+    problem: _Problem[scipy.sparse.csr_array],
     start: FloatArray,
     times: FloatArray,
     error: Callable[[ModalSum, ModalSum], float],
@@ -244,9 +260,11 @@ def _get_modes(
     eigenvalues of the inverse, which the Arnoldi method finds first, so a
     few tens of solves give the correlation at every time.
     """
+    operator = problem.operator
+    shift = scipy.sparse.identity(operator.shape[0], format="csr") * _SHIFT
     modal = get_modal_sum(
         KrylovProblem(
-            operator=problem.factorize(),
+            operator=factorize(shift - operator),
             parity=problem.parity,
             rates_of=lambda mu: _SHIFT - 1 / mu,
             span=float(times[-1]),
@@ -265,7 +283,7 @@ def _get_isf_modes(
         return float(np.max(np.abs(a.values(times) - b.values(times)), initial=0.0))
 
     def compute(basis: Basis) -> ModalSum:
-        problem = _build_problem(model, basis, delta_k)
+        problem = _build_problem(model, basis, delta_k, build_real_operator)
         start = problem.start()
         scale = float(start @ start)
         return _get_modes(
@@ -280,43 +298,6 @@ def _get_isf_modes(
         model, get_initial_basis(model, delta_k, config), compute, change, config.tol
     )
     return modes
-
-
-@dataclass(frozen=True, kw_only=True, eq=False)
-class _SteppedProblem:
-    """The matrix-free operator of a basis, for systems in more than one dimension, whose LU does not fit."""
-
-    operator: MatrixFreeOperator
-    amplitude: FloatArray | ComplexArray
-
-    @property
-    def norm(self) -> float:
-        return float(np.vdot(self.amplitude, self.amplitude).real)
-
-    @property
-    def parity(self) -> FloatArray:
-        parity = np.repeat(self.operator.parity, self.operator.shape[1])
-        return np.tile(parity, 2) if self.operator.doubled else parity
-
-    def start(self, direction: FloatArray | None = None) -> FloatArray:
-        return get_start(
-            self.operator.indices, self.operator.width, self.amplitude, direction
-        )
-
-
-def _build_stepped_problem(
-    model: Model, basis: Basis, delta_k: FloatArray
-) -> _SteppedProblem:
-    vectors = get_plane_waves_within(model, basis.radius)
-    return _SteppedProblem(
-        operator=build_matrix_free_operator(model, vectors, basis.max_order, delta_k),
-        amplitude=_get_equilibrium(model, vectors),
-    )
-
-
-def _is_stepped(model: Model) -> bool:
-    """Whether to step in time rather than factorise: the sparse LU fills in beyond one dimension."""
-    return model.n_dim > 1
 
 
 def _get_isf(
@@ -340,7 +321,7 @@ def _converge_stepped(
     """
 
     def compute(basis: Basis) -> FloatArray:
-        problem = _build_stepped_problem(model, basis, delta_k)
+        problem = _build_problem(model, basis, delta_k, build_matrix_free_operator)
         result = propagate_form(
             problem.operator,
             problem.start(),
@@ -414,7 +395,7 @@ def solve_isf(
     so the ISF, <w| e^{L t} |w> / <w|w> for w = e^{-V / 2}, is a sum of modes
     found by Arnoldi on (1 - L)^{-1} (`get_modal_sum`), with
     one sparse LU factorisation. The modes give the ISF at any time at once.
-    The basis grows until the ISF changes by less than config.tol / 3.
+    The basis grows until the ISF changes by less than config.tol.
     Beyond 1D, the LU fills in, and the state is stepped in time instead
     (`propagate_form`).
 
@@ -535,7 +516,7 @@ def _get_stepped_slow_modes(
     # The basis which converges the ISF over the steps past the fast modes
     window = 4 / model.friction
     basis, _ = _converge_stepped(model, delta_k, np.linspace(0, window, 9), config)
-    problem = _build_stepped_problem(model, basis, delta_k)
+    problem = _build_problem(model, basis, delta_k, build_matrix_free_operator)
     start = problem.start()
     state, _, _ = propagate_state(
         problem.operator, start, window, tol=1e-2 * config.tol
@@ -563,7 +544,7 @@ _PANEL_NODES = 16
 
 
 def _get_doubled_mean_square(
-    problem: _SteppedProblem, v: FloatArray, times: FloatArray, tol: float
+    problem: _Problem[MatrixFreeOperator], v: FloatArray, times: FloatArray, tol: float
 ) -> FloatArray:
     """Get 2 int_0^t (t - s) C(s) ds at the times, with C(t) = v^T e^{L t} v / <w|w> found by `propagate_form`.
 
@@ -607,23 +588,26 @@ _PANEL_LENGTH = 1.0
 """The longest panel of the integral of the velocity autocorrelation, in units of the transit time of the length unit at the thermal velocity."""
 
 
-def _get_stepped_diffusion(model: Model, basis: Basis, direction: FloatArray) -> float:
-    """D = v^T (-L_0)^{-1} v / <w|w>, solved by MINRES on the symmetric J L_0 (`solve_symmetric`)."""
-    problem = _build_stepped_problem(model, basis, np.zeros(model.n_dim))
-    v = problem.start(direction)
-    solution, _ = solve_symmetric(problem.operator, problem.parity, v)
-    return float(v @ solution) / problem.norm
-
-
 def _get_diffusion(model: Model, basis: Basis, direction: FloatArray) -> float:
-    """D = v^T (-L_0)^{-1} v / <w|w>, by one sparse solve, bordered by the null vector u = w psi_0 to fix its multiple."""
-    problem = _build_problem(model, basis, np.zeros(model.n_dim))
-    u = problem.start()
+    """D = v^T (-L_0)^{-1} v / <w|w>.
+
+    In 1D, by one sparse solve, bordered by the null vectors to fix its
+    multiple: u = w psi_0, and in the doubled real form
+    (`build_real_operator`) i u too, (Re u, Im u) -> (-Im u, Re u). Beyond,
+    v is orthogonal to them, and the solve is by MINRES on the symmetric
+    J L_0 (`solve_symmetric`).
+    """
+    zero = np.zeros(model.n_dim)
+    if _is_stepped(model):
+        stepped = _build_problem(model, basis, zero, build_matrix_free_operator)
+        v = stepped.start(direction)
+        solution, _ = solve_symmetric(stepped.operator, stepped.parity, v)
+        return float(v @ solution) / stepped.norm
+    problem = _build_problem(model, basis, zero, build_real_operator)
     v = problem.start(direction)
+    u = problem.start()
     nulls = [u]
     if not is_even(model):
-        # In the doubled real form (`build_real_operator`) i w is null too:
-        # (Re w, Im w) -> (-Im w, Re w)
         half = u.size // 2
         nulls.append(np.concatenate([-u[half:], u[:half]]))
     columns = scipy.sparse.csr_array(np.stack(nulls, axis=1))
@@ -645,8 +629,9 @@ def get_diffusion_constant(
 
     D = int_0^inf <v(t) v(0)> dt along the direction, which in the
     symmetrised frame is v^T (-L_0)^{-1} v / <w|w>, with v the equilibrium
-    amplitude w in the Hermite functions of order one: one sparse solve. The
-    basis grows until D changes by less than config.tol of itself.
+    amplitude w in the Hermite functions of order one: one linear solve
+    (`_get_diffusion`). The basis grows until D changes by less than
+    config.tol of itself.
 
     Returns
     -------
@@ -659,9 +644,7 @@ def get_diffusion_constant(
     _, diffusion, _ = _converge_basis(
         model,
         get_initial_diffusion_basis(model, config),
-        (lambda basis: _get_stepped_diffusion(model, basis, unit))
-        if _is_stepped(model)
-        else (lambda basis: _get_diffusion(model, basis, unit)),
+        lambda basis: _get_diffusion(model, basis, unit),
         lambda a, b: abs(a - b) / abs(b),
         config.tol,
     )
@@ -724,23 +707,24 @@ def solve_rms(
         return float(np.max(np.abs(a - b)[1:] / scale[1:]))
 
     def compute(basis: Basis) -> FloatArray:
+        zero = np.zeros(model.n_dim)
         if _is_stepped(model):
-            stepped = _build_stepped_problem(model, basis, np.zeros(model.n_dim))
-            v = stepped.start(unit)
+            stepped = _build_problem(model, basis, zero, build_matrix_free_operator)
             # The error of the steps is relative to |v|^2 = <w|w> <v^2>, and the
             # mean square displacement grows from t^2, so the tolerance is
             # scaled by the shortest time
             return _get_doubled_mean_square(
                 stepped,
-                v,
+                stepped.start(unit),
                 natural,
                 tol=1e-2 * config.tol * min(1.0, float(natural[1]) ** 2),
             )
-        problem = _build_problem(model, basis, np.zeros(model.n_dim))
+        problem = _build_problem(model, basis, zero, build_real_operator)
+        v = problem.start(unit)
         # J v = -v, so the modes are of -v^T e^{L t} v
         modes = _get_modes(
             problem,
-            problem.start(unit),
+            v,
             natural,
             lambda a, b: change(
                 a.double_integral(natural).real, b.double_integral(natural).real

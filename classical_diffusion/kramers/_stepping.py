@@ -18,11 +18,8 @@ from classical_diffusion.kramers._krylov import (
     remove_block,
 )
 from classical_diffusion.kramers._real import (
-    _get_ladder_matrices,
     get_force_shifts,
-    get_hermite_indices,
-    get_momentum_reach,
-    get_width,
+    get_real_ladders,
     is_even,
 )
 
@@ -233,24 +230,9 @@ def _bands(matrix: FloatArray) -> tuple[tuple[int, ...], tuple[FloatArray, ...]]
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class MatrixFreeOperator:
-    """The real form of the Kramers operator (`build_real_operator`) on states of shape (n_hermite, n_plane_waves), applied as a stencil (`_Kernel`)."""
+    """The real form of the Kramers operator (`build_real_operator`) on flat states, applied as a stencil (`_Kernel`)."""
 
     kernel: _Kernel
-    shape: tuple[int, int]
-    parity: FloatArray
-    """(-1)^{|n|} of each Hermite multi-index."""
-    indices: IntArray
-    width: float
-
-    @property
-    def doubled(self) -> bool:
-        """Whether states are in the doubled real form, (Re x, Im x), of a potential which is not even (`_Kernel.coupling`)."""
-        return bool(self.kernel.coupling)
-
-    @property
-    def size(self) -> int:
-        """The number of real unknowns of a state."""
-        return (2 if self.doubled else 1) * self.shape[0] * self.shape[1]
 
     def apply(self, x: FloatArray) -> FloatArray:
         """Apply L to a flat state."""
@@ -259,30 +241,21 @@ class MatrixFreeOperator:
 
 
 def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
-    model: Model, vectors: IntArray, max_order: int, delta_k: FloatArray
+    model: Model,
+    vectors: IntArray,
+    indices: IntArray,
+    width: float,
+    delta_k: FloatArray,
 ) -> MatrixFreeOperator:
-    """Build the matrix-free real form of the Kramers operator at K."""
+    """Build the real form of the Kramers operator at K on the Hermite multi-indices of the width and the plane waves, as a stencil: the operator of `build_real_operator`, from the same parts."""
     n_dim = model.n_dim
-    width = get_width(max_order, get_momentum_reach(model))
-    indices = get_hermite_indices(n_dim, max_order)
-    p, dp, friction = _get_ladder_matrices(max_order, width)
-    # p and d/dp are odd, so in the real form (amplitudes times i^n) they
-    # are i times a real matrix; the friction is even and real
-    phase = np.diag(1j ** np.arange(max_order + 1))
-    real_form = phase.conj() @ np.array([p, dp, friction]) @ phase
-    bands = [
-        _bands(real_form[0].imag),
-        _bands(real_form[1].imag),
-        _bands(model.friction * real_form[2].real),
-    ]
-    # The force term is D_j (i F_j): -Im f in A, and Re f in B (`_Kernel.coupling`)
+    max_order = int(indices.sum(axis=1).max())
+    p, dp, friction = get_real_ladders(max_order, width)
+    bands = [_bands(p), _bands(dp), _bands(model.friction * friction)]
+    # The force term is -D_j Im F_j in A, and D_j Re F_j in B (`_Kernel.coupling`)
     force_shifts = get_force_shifts(model)
-    shifts = [(tuple(int(i) for i in c), np.imag(f)) for c, f in force_shifts]
-    coupling = (
-        []
-        if is_even(model)
-        else [(tuple(int(i) for i in c), np.real(f)) for c, f in force_shifts]
-    )
+    shifts = [(c, imaginary) for c, _, imaginary in force_shifts]
+    coupling = [] if is_even(model) else [(c, real) for c, real, _ in force_shifts]
     low = vectors.min(axis=0)
     hermite_box = (max_order + 1,) * n_dim
     plane_wave_box = tuple(int(b) for b in vectors.max(axis=0) - low + 1)
@@ -342,13 +315,7 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
             margins=(_PAD,) * n_dim + tuple(int(r) for r in reach),
             blocks=tuple(blocks),
         )
-    return MatrixFreeOperator(
-        kernel=kernel,
-        shape=(len(indices), len(vectors)),
-        parity=np.asarray(1.0 - 2.0 * (indices.sum(axis=1) % 2), dtype=np.float64),
-        indices=indices,
-        width=width,
-    )
+    return MatrixFreeOperator(kernel=kernel)
 
 
 @dataclass(frozen=True, kw_only=True)

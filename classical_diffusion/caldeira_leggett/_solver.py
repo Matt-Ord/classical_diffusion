@@ -20,7 +20,6 @@ from classical_diffusion.caldeira_leggett._liouvillian import (
     apply_liouvillian,
     get_liouvillian,
 )
-from classical_diffusion.simulation import IsfResult
 
 if TYPE_CHECKING:
     from classical_diffusion.caldeira_leggett._config import (
@@ -35,15 +34,21 @@ def _trace(x: jax.Array) -> jax.Array:
     return jnp.trace(x, axis1=-2, axis2=-1).sum()
 
 
+def get_eigen(operators: Operators) -> EigenLiouvillian:
+    """Get the Liouvillian L_0 of the operators, on the ket and the bra alike, in its eigenvectors (`get_eigen_liouvillian`), which every solve of the steady state, D and the mean square displacement shares."""
+    return get_eigen_liouvillian(get_liouvillian(operators, operators))
+
+
 def get_steady_state(
     operators: Operators,
+    eigen: EigenLiouvillian,
     energies: FloatArray,
     config: CaldeiraLeggettConfig,
     initial: ComplexArray | None = None,
 ) -> ComplexArray:
     """Get the steady state in the basis of the bands, by a preconditioned linear solve for its difference from a Gibbs state.
 
-    L is singular, but -L rho_gibbs is in its range. The null component of the
+    L is singular (eigen is L in its eigenvectors, `get_eigen`), but -L rho_gibbs is in its range. The null component of the
     correction only changes the normalization, which is restored after. The
     solve starts from an initial guess of the steady state if given, such as
     that of a smaller basis projected onto these bands.
@@ -55,46 +60,15 @@ def get_steady_state(
     guess = None
     if initial is not None:
         guess = initial / np.einsum("kaa->", initial) - gibbs
-    rho = gibbs + np.asarray(
-        solve(get_eigen_liouvillian(liouvillian), rhs, config, guess)
-    )
+    rho = gibbs + np.asarray(solve(eigen, rhs, config, guess))
     rho /= np.einsum("kaa->", rho)
     return 0.5 * (rho + rho.conj().swapaxes(-1, -2))
 
 
-def get_isf(  # ruff:ignore[too-many-arguments]
-    liouvillian: Liouvillian,
-    initial: ComplexArray,
-    observable: ComplexArray,
-    times: FloatArray,
-    *,
-    delta_k: tuple[float, ...],
-    units: UnitSystem,
-    isf_config: EvolutionConfig,
-    steady_state: ComplexArray | None = None,
-) -> IsfResult:
-    """Get the ISF Tr[O^dagger X(t)], where X(t) evolves from the initial state, at the times and scattering vector in the units.
-
-    The evolution is by two-sided Lanczos (`get_reduced_evolution`), less
-    the steady state, if the Liouvillian preserves the trace.
-    """
-    evolution = get_reduced_evolution(
-        get_eigen_liouvillian(liouvillian),
-        jnp.asarray(initial),
-        jnp.asarray(observable),
-        times,
-        config=isf_config,
-        steady_state=None if steady_state is None else jnp.asarray(steady_state),
-    )
-    return IsfResult(times=times, isf=evolution.values, delta_k=delta_k, units=units)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _Twist:
-    """The expansion L(theta) = L_0 + theta L_1 + theta^2 L_2 + ... of the Liouvillian of a bra offset by theta along a direction, about the steady state."""
+    """The expansion L(theta) = L_0 + theta L_1 + theta^2 L_2 + ... of the Liouvillian of a bra offset by theta along a direction, about the steady state, beyond L_0 (`get_eigen`)."""
 
-    liouvillian: Liouvillian
-    """L_0."""
     first_derivative: Liouvillian
     """L_1."""
     second_derivative_trace: float
@@ -132,7 +106,6 @@ def _get_twist(
     rho = jnp.asarray(steady_state)
     drift = apply_liouvillian(first_derivative, rho)
     return _Twist(
-        liouvillian=get_liouvillian(operators, operators),
         first_derivative=first_derivative,
         second_derivative_trace=float(
             -0.5
@@ -160,10 +133,12 @@ def _get_response(
     return response - _trace(response) * steady_state
 
 
-def get_diffusion_coefficient(
+def get_diffusion_coefficient(  # ruff:ignore[too-many-arguments]
     operators: Operators,
+    eigen: EigenLiouvillian,
     derivative: Operators,
     steady_state: ComplexArray,
+    *,
     config: CaldeiraLeggettConfig,
     initial_response: ComplexArray | None = None,
 ) -> tuple[float, ComplexArray]:
@@ -183,7 +158,7 @@ def get_diffusion_coefficient(
     """
     twist = _get_twist(operators, derivative, steady_state)
     response = _get_response(
-        get_eigen_liouvillian(twist.liouvillian),
+        eigen,
         twist.drift,
         jnp.asarray(steady_state),
         config,
@@ -210,6 +185,7 @@ def _get_trace_observable(liouvillian: Liouvillian, like: jax.Array) -> jax.Arra
 
 def get_rms(  # ruff:ignore[too-many-arguments]
     operators: Operators,
+    eigen: EigenLiouvillian,
     derivative: Operators,
     steady_state: ComplexArray,
     times: FloatArray,
@@ -245,7 +221,6 @@ def get_rms(  # ruff:ignore[too-many-arguments]
     given.
     """
     twist = _get_twist(operators, derivative, steady_state)
-    eigen = get_eigen_liouvillian(twist.liouvillian)
     rho = jnp.asarray(steady_state)
     first = (
         _get_response(eigen, twist.drift, rho, config)

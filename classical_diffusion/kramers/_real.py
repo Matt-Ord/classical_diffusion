@@ -77,9 +77,12 @@ def get_width(max_order: int, reach: float) -> float:
     return min(_THERMAL_WIDTH, reach / np.sqrt(2 * max_order + 1))
 
 
-def _get_ladder_matrices(max_order: int, width: float) -> tuple[FloatArray, ...]:
-    """Get p, d/dp and the friction -d^2/dp^2 + p^2 / 4 - 1 / 2 in the Hermite functions of the width up to max_order, exactly.
+def get_real_ladders(max_order: int, width: float) -> tuple[FloatArray, ...]:
+    """Get the real matrices P, D and R on the Hermite order of one component, up to max_order, of which the real form of the Kramers operator is built (`build_real_operator`).
 
+    p, d/dp and the friction -d^2/dp^2 + p^2 / 4 - 1 / 2 in the Hermite
+    functions of the width, with the amplitude of order n multiplied by
+    i^n, are i P, i D and R: p and d/dp are odd, and the friction even.
     Each is found in two more functions, so the products are exact, then cut.
     """
     size = max_order + 3
@@ -90,7 +93,9 @@ def _get_ladder_matrices(max_order: int, width: float) -> tuple[FloatArray, ...]
     dp = dq / width
     friction = -dp @ dp + p @ p / 4 - np.eye(size) / 2
     keep = slice(0, max_order + 1)
-    return p[keep, keep], dp[keep, keep], friction[keep, keep]
+    phase = np.diag(1j ** np.arange(max_order + 1))
+    p, dp, friction = (phase.conj() @ m[keep, keep] @ phase for m in (p, dp, friction))
+    return p.imag, dp.imag, friction.real
 
 
 def _on_indices(
@@ -136,47 +141,39 @@ def get_momentum_overlaps(
     return h @ psi * step, h @ (p * psi) * step
 
 
-def get_force_shifts(model: Model) -> list[tuple[IntArray, ComplexArray]]:
-    """Get the shift c and coefficient i q_c V_c of each term of grad V, q_c = c @ reciprocal."""
-    return [
-        (
-            np.array(c, dtype=np.int64),
-            1j * complex(v) * (np.array(c) @ model.reciprocal),
-        )
-        for c, v in model.potential
-        if any(c)
-    ]
+def get_force_shifts(
+    model: Model,
+) -> list[tuple[tuple[int, ...], FloatArray, FloatArray]]:
+    """Get the shift c of each term of grad V, with the real and imaginary parts of its coefficient f = i q_c V_c, q_c = c @ reciprocal, for each j.
+
+    In the real form, the force term D_j (i F_j) (`get_real_ladders`) is
+    -D_j Im F_j, real, and i D_j Re F_j, which only a potential that is not
+    even has (`is_even`).
+    """
+    out = []
+    for c, v in model.potential:
+        if any(c):
+            f = 1j * complex(v) * (np.array(c) @ model.reciprocal)
+            out.append((tuple(int(i) for i in c), f.real, f.imag))
+    return out
 
 
-def _get_plane_wave_operators(
-    model: Model, vectors: IntArray, delta_k: FloatArray
-) -> tuple[list[scipy.sparse.csr_array], list[scipy.sparse.csr_array]]:
-    """Get d_j - i K_j and d_j V on the plane waves, truncated to them."""
-    lookup = {tuple(int(i) for i in v): k for k, v in enumerate(get_rows(vectors))}
-    size = len(vectors)
-    k = vectors @ model.reciprocal - delta_k
-    derivatives, forces = [], []
-    shifts = get_force_shifts(model)
-    for j in range(model.n_dim):
-        derivatives.append(scipy.sparse.diags_array(1j * k[:, j]).tocsr())
-        rows, cols, values = [], [], []
-        for shift, coefficient in shifts:
-            for source, v in enumerate(get_rows(vectors)):
-                target = lookup.get(tuple(int(i) for i in v + shift))
-                if target is not None:
-                    rows.append(target)
-                    cols.append(source)
-                    values.append(coefficient[j])
-        forces.append(
-            scipy.sparse.csr_array((values, (rows, cols)), shape=(size, size))
-        )
-    return derivatives, forces
+def get_parity(indices: IntArray, n_waves: int, *, doubled: bool) -> FloatArray:
+    """Get the parity J = (-1)^{|n|} of each unknown of the real form, with the plane waves fastest, and (J, J) in the doubled form."""
+    parity = np.repeat(
+        np.asarray(1.0 - 2.0 * (indices.sum(axis=1) % 2), dtype=np.float64), n_waves
+    )
+    return np.tile(parity, 2) if doubled else parity
 
 
 def build_real_operator(
-    model: Model, vectors: IntArray, max_order: int, delta_k: FloatArray
-) -> tuple[scipy.sparse.csr_array, FloatArray, IntArray, float]:
-    """Get the Kramers operator at K in its real form, with the parity J of each unknown, the Hermite multi-indices and their width.
+    model: Model,
+    vectors: IntArray,
+    indices: IntArray,
+    width: float,
+    delta_k: FloatArray,
+) -> scipy.sparse.csr_array:
+    """Get the Kramers operator at K in its real form, on the Hermite multi-indices of the width and the plane waves, as a sparse matrix.
 
     In the frame symmetrised by the equilibrium, the Kramers operator is
     L = -p . (grad - i K) + grad V . grad_p - gamma sum_j (-d_j^2 + p_j^2 / 4 - 1 / 2),
@@ -184,66 +181,60 @@ def build_real_operator(
     Hermitian and even, so L^dag = P L P for the parity P of the momentum.
     In Hermite functions of the momentum (`get_width`), which are
     orthonormal and of parity (-1)^{|n|}, and plane waves of the position,
-    with the amplitude of each multiplied by i^{|n|}, it is real, and
-    J-symmetric, L^T = J L J with J = (-1)^{|n|}. The unknowns are ordered
-    with the plane waves fastest.
+    with the amplitude of each multiplied by i^{|n|} (`get_real_ladders`), it is
 
-    Raises
-    ------
-    AssertionError
-        If the real form has an imaginary part, which would be a bug.
+        L = sum_j [P_j (G - K)_j - D_j Im F_j - gamma R_j] + i sum_j D_j Re F_j,
+
+    with F_j the shift of the plane waves by grad V (`get_force_shifts`).
+    For an even potential the last term vanishes, and L is real and
+    J-symmetric, L^T = J L J with J = (-1)^{|n|} (`get_parity`). Otherwise
+    L = A + i B acts on the doubled space (Re x, Im x) as
+    [[A, -B], [B, A]], real and J-symmetric with the parity (J, J). The
+    unknowns are ordered with the plane waves fastest. The matrix-free
+    stencil applies the same operator (`build_matrix_free_operator`).
     """
-    width = get_width(max_order, get_momentum_reach(model))
-    indices = get_hermite_indices(model.n_dim, max_order)
-    p, dp, friction = _get_ladder_matrices(max_order, width)
-    phase = 1j ** indices.sum(axis=1)
-    derivatives, forces = _get_plane_wave_operators(model, vectors, delta_k)
+    p, dp, friction = get_real_ladders(int(indices.sum(axis=1).max()), width)
+    k = vectors @ model.reciprocal - delta_k
+    lookup = {tuple(int(i) for i in v): n for n, v in enumerate(get_rows(vectors))}
+    shifts = get_force_shifts(model)
 
-    def real_form(matrix: FloatArray, j: int) -> scipy.sparse.csr_array:
-        lifted = _on_indices(matrix, indices, j)
-        return (
-            scipy.sparse.diags_array(phase.conj())
-            @ lifted
-            @ scipy.sparse.diags_array(phase)
-        )
+    def shift_matrix(coefficients: list[float]) -> scipy.sparse.csr_array:
+        """Get the shift of the plane waves by each c of grad V, times its coefficient, truncated to the plane waves."""
+        rows, cols, values = [], [], []
+        for (shift, _, _), coefficient in zip(shifts, coefficients, strict=True):
+            for source, v in enumerate(get_rows(vectors)):
+                target = lookup.get(tuple(int(i) for i in v + np.array(shift)))
+                if target is not None:
+                    rows.append(target)
+                    cols.append(source)
+                    values.append(coefficient)
+        size = len(vectors)
+        return scipy.sparse.csr_array((values, (rows, cols)), shape=(size, size))
 
-    operator = scipy.sparse.csr_array((len(indices) * len(vectors),) * 2, dtype=complex)
     identity = scipy.sparse.identity(len(vectors), format="csr")
+    a = scipy.sparse.csr_array((len(indices) * len(vectors),) * 2)
+    b = scipy.sparse.csr_array(a.shape)
     for j in range(model.n_dim):
-        operator -= scipy.sparse.kron(real_form(p, j), derivatives[j])
-        operator += scipy.sparse.kron(real_form(dp, j), forces[j])
-        operator -= model.friction * scipy.sparse.kron(real_form(friction, j), identity)
-    operator = scipy.sparse.csr_array(operator)
-    operator.sum_duplicates()
-    parity = np.repeat(
-        np.asarray(1.0 - 2.0 * (indices.sum(axis=1) % 2), dtype=np.float64),
-        len(vectors),
-    )
-    if is_even(model):
-        if operator.nnz and np.max(np.abs(operator.data.imag)) > 1e-12 * np.max(
-            np.abs(operator.data)
-        ):
-            msg = "The real form of the Kramers operator is not real"
-            raise AssertionError(msg)
-        real = scipy.sparse.csr_array(
-            (operator.data.real, operator.indices, operator.indptr),
-            shape=operator.shape,
+        lifted_dp = _on_indices(dp, indices, j)
+        a += scipy.sparse.kron(
+            _on_indices(p, indices, j), scipy.sparse.diags_array(k[:, j])
         )
-        real.eliminate_zeros()
-        return real, parity, indices, width
-    return _doubled(operator), np.concatenate([parity, parity]), indices, width
-
-
-def _doubled(operator: scipy.sparse.csr_array) -> scipy.sparse.csr_array:
-    """Get the real form [[A, -B], [B, A]] of L = A + i B on the doubled space (Re x, Im x).
-
-    Without inversion symmetry L is complex, but still L^dagger = J L J, so
-    this is real and J-symmetric with the parity (J, J).
-    """
-    a, b = operator.real, operator.imag
-    doubled = scipy.sparse.block_array([[a, -b], [b, a]], format="csr")
-    doubled.eliminate_zeros()
-    return doubled
+        a -= scipy.sparse.kron(lifted_dp, shift_matrix([f[j] for _, _, f in shifts]))
+        a -= model.friction * scipy.sparse.kron(
+            _on_indices(friction, indices, j), identity
+        )
+        if not is_even(model):
+            b += scipy.sparse.kron(
+                lifted_dp, shift_matrix([f[j] for _, f, _ in shifts])
+            )
+    operator = (
+        scipy.sparse.csr_array(a)
+        if is_even(model)
+        else scipy.sparse.block_array([[a, -b], [b, a]], format="csr")
+    )
+    operator.sum_duplicates()
+    operator.eliminate_zeros()
+    return operator
 
 
 def is_even(model: Model) -> bool:
