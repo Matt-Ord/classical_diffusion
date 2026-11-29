@@ -1,4 +1,4 @@
-# cspell: ignore fori orthogonalize matvec triu unconverged
+# cspell: ignore fori orthogonalize matvec triu unconverged oldb dbar epsln gbar
 """The Kramers operator applied without being stored, and exponential time steps in its Krylov spaces, for systems too large to factorise."""
 
 import functools
