@@ -8,7 +8,7 @@ from classical_diffusion.util import stable_hash
 class KramersConfig:
     """The convergence of the classical solvers, of the Kramers equation and of its overdamped limit."""
 
-    tol: float = 1e-6
+    tol: float = 1e-4
     """The absolute error of the ISF, I(0) = 1, and the relative error of the diffusion constant and mean square displacement."""
     amplitude_tol: float = 1e-8
     """The norm of the components of the equilibrium amplitude e^{-V / 2} left out of the first plane waves, relative to its norm (`get_plane_waves`).
