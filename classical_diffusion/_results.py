@@ -24,6 +24,8 @@ class RmsResult:
     direction: tuple[float, ...]
     """The unit vector along which x is measured."""
     units: UnitSystem
+    error: np.ndarray[Any, np.dtype[np.float64]] | None = None
+    """The standard error of the mean square displacement of an ensemble of trajectories, or None for a deterministic solver."""
 
     @property
     def rms(self) -> np.ndarray[Any, np.dtype[np.float64]]:
