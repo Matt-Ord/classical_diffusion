@@ -574,9 +574,7 @@ def solve_isf(
     Raises
     ------
     ValueError
-        If the times are not a one dimensional array of finite numbers, or
-        if a dK far beyond the thermal momentum needs more than
-        MAX_PLANE_WAVES plane waves (`_get_sector`).
+        If the times are not a one dimensional array of finite numbers.
 
     Warns
     -----
@@ -651,8 +649,7 @@ def get_slow_modes(
     Raises
     ------
     ValueError
-        If n_modes is negative, or, as `solve_isf`, at a dK which needs more
-        than MAX_PLANE_WAVES plane waves.
+        If n_modes is negative.
 
     Warns
     -----

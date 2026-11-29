@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import scipy.optimize
 
 from classical_diffusion._periodic import (
     get_potential_terms,
@@ -85,38 +84,6 @@ def _get_kappa(n_periods: int, n_dim: int) -> np.ndarray[Any, np.dtype[np.int64]
     return np.mod(np.stack(index, axis=-1) + n_periods // 2, n_periods) - n_periods // 2
 
 
-MAX_PLANE_WAVES = 5000
-"""The most plane waves at one crystal momentum.
-
-The Hamiltonian in them is dense, and building and diagonalizing it takes
-about 50 n^2 bytes: 1.2 GB at the limit. A system which needs more is
-classical, and has thousands of bands: xenon on Pt(111) in 2D at 121 K
-needs 10,411 already in the first guess of the cutoff, which took over
-3 GB in 7 s, before the first band was found.
-"""
-
-
-def _get_reciprocal_vectors(
-    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
-) -> np.ndarray[Any, np.dtype[np.int64]]:
-    """Get the integer vectors G of every reciprocal lattice vector with |G @ reciprocal| up to radius.
-
-    Raises
-    ------
-    ValueError
-        If there are more than MAX_PLANE_WAVES of them.
-    """
-    vectors = get_vectors_within(reciprocal, radius)
-    if len(vectors) > MAX_PLANE_WAVES:
-        msg = (
-            f"The bands need {len(vectors)} plane waves, more than {MAX_PLANE_WAVES}: "
-            "the system is too heavy or too hot for the band basis, which is "
-            "then classical (use Langevin dynamics)"
-        )
-        raise ValueError(msg)
-    return vectors
-
-
 def get_potential(
     reciprocal_vectors: np.ndarray[Any, np.dtype[np.int64]], potential: Terms
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
@@ -132,66 +99,76 @@ def get_potential(
     return coupling
 
 
-def _get_candidate_directions(
-    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
+def _get_obtuse_superbase(
+    lattice: np.ndarray[Any, np.dtype[np.float64]],
 ) -> np.ndarray[Any, np.dtype[np.int64]]:
-    """Get the integer vectors c, up to sign, with |c @ reciprocal| <= radius."""
-    grid = get_vectors_within(reciprocal, radius)
-    # Keep one of each pair c, -c: the first non-zero component is positive
-    first = np.array([row[np.flatnonzero(row)[0]] if row.any() else 0 for row in grid])
-    return grid[first > 0]
+    """Get an obtuse superbase of a lattice of up to three dimensions, by Selling's reduction: the integer coefficients, on the basis rows, of d + 1 vectors v_i which sum to zero with v_i . v_j <= 0 for i != j.
+
+    From the superbase -sum_i a_i, a_1, ..., a_d, each step flips a vector v_i
+    with v_i . v_j > 0 and adds 2 v_i to the others, which keeps the sum zero
+    and lowers sum_i |v_i|^2, so it ends (Conway and Sloane 1992).
+    """
+    n_dim = lattice.shape[0]
+    coefficients = np.vstack(
+        [-np.ones((1, n_dim), dtype=np.int64), np.eye(n_dim, dtype=np.int64)]
+    )
+    while True:
+        vectors = coefficients @ lattice
+        gram = vectors @ vectors.T
+        scale = float(np.max(np.diag(gram)))
+        np.fill_diagonal(gram, -np.inf)
+        i, j = np.unravel_index(np.argmax(gram), gram.shape)
+        if gram[i, j] <= 1e-12 * scale:
+            return coefficients
+        others = [k for k in range(n_dim + 1) if k not in {i, j}]
+        coefficients[others] += (2 // len(others)) * coefficients[i]
+        coefficients[i] *= -1
 
 
-def get_couplings(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -> Terms:
-    """Get the direction c and weight w of each pair of Lindblad operators.
+def get_friction_directions(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -> Terms:
+    """Get the direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ reciprocal, which give isotropic friction.
 
-    The operators e^{+-i q x} of the direction q = c @ reciprocal damp only
-    the momentum along q, and for small displacements the friction acts
-    through W = sum_j w_j n_j n_j^T, with n_j = q_j / |q_j|. It is isotropic
-    when W is the identity. Each direction also adds an error in the friction
-    which grows as |q_j|^2 (`_get_friction_error`), so among the weights
-    w_j >= 0 with W = 1 those of least sum_j w_j |q_j|^2 are chosen, a linear
-    program over the reciprocal lattice vectors up to a radius, which is
-    increased until the program has a solution. This gives the
-    two axes, each with weight 1, of a square or rectangular lattice, and the
-    three shortest directions, each with weight 2 / 3, of a hexagonal one, in
-    any number of dimensions.
-
-    Raises
-    ------
-    ValueError
-        If no reciprocal lattice vectors up to 1.5^8 times the longest basis
-        vector give isotropic friction.
+    The operators of the direction q damp only the momentum along it, and
+    for small displacements the friction acts through
+    W = sum_j w_j n_j n_j^T, with n_j = q_j / |q_j|, which must be the
+    identity. Each direction also adds an error in the friction which grows
+    as |q_j|^2 (`_get_friction_error`). With an obtuse superbase v_i of the
+    lattice (`_get_obtuse_superbase`), Selling's identity
+    1 = sum_{i<j} (-v_i . v_j) q_ij q_ij^T / (2 pi)^2, for q_ij the reciprocal
+    vector with q_ij . v_k = 2 pi (delta_ik - delta_jk), gives the weights
+    w_ij = -v_i . v_j |q_ij|^2 / (2 pi)^2: the two axes, each of weight 1, of
+    a square or rectangular lattice, and the three shortest directions, each
+    of weight 2 / 3, of a hexagonal one. These are the weights of least
+    sum_j w_j |q_j|^2 (the solution of that linear program over the
+    reciprocal lattice, for square, hexagonal, cubic, fcc, bcc and random
+    lattices in one to three dimensions).
     """
     n_dim = reciprocal.shape[0]
-    upper = np.triu_indices(n_dim)
-    radius = 1.01 * float(np.linalg.norm(reciprocal, axis=1).max())
-    # Every direction is close to some lattice vector, so a large enough
-    # radius always admits isotropic weights
-    for _ in range(8):
-        candidates = _get_candidate_directions(reciprocal, radius)
-        q = candidates @ reciprocal
-        lengths = np.linalg.norm(q, axis=1)
-        unit = q / lengths[:, None]
-        projectors = np.array([np.outer(n, n)[upper] for n in unit]).T
-        result = scipy.optimize.linprog(
-            lengths**2,
-            A_eq=projectors,
-            b_eq=np.eye(n_dim)[upper],
-            bounds=(0, None),
-            method="highs",
-        )
-        if result.success:
-            break
-        radius *= 1.5
-    else:
-        msg = "No short reciprocal lattice vectors give isotropic friction"
-        raise ValueError(msg)
-    weights = result.x
-    keep = weights > 1e-9 * weights.max()
+    lattice = 2 * np.pi * np.linalg.inv(reciprocal).T
+    superbase = _get_obtuse_superbase(lattice)
+    vectors = superbase @ lattice
+    gram = vectors @ vectors.T
+    pairs = [
+        (i, j)
+        for i in range(n_dim + 1)
+        for j in range(i + 1, n_dim + 1)
+        if -gram[i, j] > 1e-12 * np.max(np.diag(gram))
+    ]
+    # q_ij . v_k = 2 pi (delta_ik - delta_jk), on the basis v_1, ..., v_d
+    targets = np.array([np.eye(n_dim + 1)[i] - np.eye(n_dim + 1)[j] for i, j in pairs])[
+        :, 1:
+    ]
+    directions = np.rint(
+        np.linalg.solve(superbase[1:].astype(float), targets.T).T
+    ).astype(np.int64)
+    # One of each pair c, -c: the first non-zero component is positive
+    first = directions[np.arange(len(directions)), np.argmax(directions != 0, axis=1)]
+    directions *= np.sign(first)[:, None]
+    q = directions @ reciprocal
+    weights = -gram[tuple(np.array(pairs).T)] * np.sum(q**2, axis=1) / (2 * np.pi) ** 2
     return tuple(
         (tuple(int(i) for i in c), float(w))
-        for c, w in zip(candidates[keep], weights[keep], strict=True)
+        for c, w in zip(directions, weights, strict=True)
     )
 
 
@@ -254,7 +231,7 @@ def build_model(
 
     reciprocal = get_reciprocal(system, length)
     potential = get_potential_terms(system)
-    couplings = get_couplings(reciprocal)
+    couplings = get_friction_directions(reciprocal)
     n_periods = _get_period_count(reciprocal, couplings, config.friction_tol)
     saddle_energy, minimum = get_saddle_energy(potential, len(system.lattice_vectors))
     plane_wave_energy = plane_wave_factor * (saddle_energy + cutoff - minimum)
@@ -276,7 +253,7 @@ def build_model(
         potential=potential,
         friction=system.units.frequency_into(system.gamma, units),
         couplings=couplings,
-        reciprocal_vectors=_get_reciprocal_vectors(reciprocal, radius),
+        reciprocal_vectors=get_vectors_within(reciprocal, radius),
         saddle_energy=saddle_energy,
         cutoff=cutoff,
         plane_wave_factor=plane_wave_factor,
