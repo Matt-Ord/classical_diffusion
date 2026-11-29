@@ -306,6 +306,9 @@ def setup_rc_params(*, use_tex: bool = False) -> None:
             "legend.fontsize": 9,
             "legend.labelcolor": CAM_SLATE_4,
             "axes.prop_cycle": cycler(color=CAM_COLOR_CYCLE),
+            # Plots that take the default colormap use a perceptually
+            # uniform CAM map instead of viridis
+            "image.cmap": CAM_SUNSET_CMAP.name,
         }
     )
 
