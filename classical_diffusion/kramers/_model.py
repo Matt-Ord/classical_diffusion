@@ -1,6 +1,7 @@
 """A periodic system in the natural units of its classical phase space, with the plane waves of one unit cell."""
 
 # cspell: ignore ifftn fftn
+import functools
 import itertools
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -36,43 +37,55 @@ class Model:
     it at any K.
     """
 
-    units: UnitSystem
-    reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]]
-    """The primitive reciprocal lattice vectors, as rows, (n_dim, n_dim)."""
-    potential: Terms
-    """The Fourier components V_G of the potential in units of k_B T, for G = c @ reciprocal, with V_{-G} = V_G."""
-    friction: float
+    system: PeriodicSystem
+    """The system in the natural units, in which m = k_B T = 1 and the first lattice vector has length 2 pi."""
+
+    @property
+    def units(self) -> UnitSystem:
+        """The natural units."""
+        return self.system.units
+
+    @property
+    def friction(self) -> float:
+        """The friction, in the natural units."""
+        return float(self.system.gamma)
+
+    @property
+    def reciprocal_lattice_vectors(self) -> np.ndarray[Any, np.dtype[np.float64]]:
+        """The primitive reciprocal lattice vectors, as rows, (n_dim, n_dim)."""
+        return get_reciprocal_lattice_vectors(self.system, 1.0)
+
+    @functools.cached_property
+    def potential(self) -> Terms:
+        """The Fourier components V_G of the potential in units of k_B T, for G = c @ reciprocal_lattice_vectors, with V_{-G} = V_G^*.
+
+        The constant of the system, which puts the minimum of the potential
+        at zero, is the component at G = 0: it keeps e^{-V / 2} of order one
+        in the wells.
+        """
+        constant = (
+            (0,) * self.n_dim,
+            complex(self.system.params[-1] / self.system.kbt),
+        )
+        return _merge([*get_potential_terms(self.system), constant])
 
     @property
     def n_dim(self) -> int:
         """The number of spatial dimensions."""
-        return self.reciprocal_lattice_vectors.shape[0]
+        return self.system.n_dim
 
 
 def build_model(system: PeriodicSystem) -> Model:
     """Build the model of a periodic system, in natural units."""
-    kbt = system.kbt
     length = float(np.linalg.norm(system.lattice_vectors[0])) / (2 * np.pi)
-    velocity = np.sqrt(kbt / system.m)
+    velocity = np.sqrt(system.kbt / system.m)
     units = unit_with_trajectory_scale(
         system.units,
         length=length,
         time=length / velocity,
         momentum=system.m * velocity,
     )
-    reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(system, length)
-    potential = list(get_potential_terms(system))
-    # The constant of the system puts the minimum of its potential at zero,
-    # which keeps e^{-V / 2} of order one in the wells
-    potential.append(
-        ((0,) * len(reciprocal_lattice_vectors), complex(system.params[-1] / kbt))
-    )
-    return Model(
-        units=units,
-        reciprocal_lattice_vectors=reciprocal_lattice_vectors,
-        potential=_merge(potential),
-        friction=float(system.units.frequency_into(system.gamma, units)),
-    )
+    return Model(system=system.with_units(units))
 
 
 def _merge(terms: list[tuple[IntVector, complex]]) -> Terms:

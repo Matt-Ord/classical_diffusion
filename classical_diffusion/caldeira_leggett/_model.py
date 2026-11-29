@@ -1,4 +1,5 @@
 # cspell: ignore eigvalsh triu
+import functools
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -35,14 +36,9 @@ class Model:
     order.
     """
 
-    units: UnitSystem
-    """The natural units, in which hbar = m = k_B T = 1."""
-    cell_reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]]
-    """The primitive reciprocal lattice vectors of the simulation cell, as rows."""
+    system: PeriodicSystem
+    """The system in the natural units, in which hbar = m = k_B T = 1."""
     n_periods: int
-    potential: Terms
-    """The Fourier components V_G of the potential, for G = sum_i c_i g_i."""
-    friction: float
     friction_directions: Terms
     """The direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ cell_reciprocal_lattice_vectors."""
     plane_wave_vectors: np.ndarray[Any, np.dtype[np.int64]]
@@ -55,9 +51,29 @@ class Model:
     """The plane waves reach this times the kinetic energy that a particle at the cutoff can have, its height above the minimum of the potential."""
 
     @property
+    def units(self) -> UnitSystem:
+        """The natural units, in which hbar = m = k_B T = 1."""
+        return self.system.units
+
+    @property
+    def friction(self) -> float:
+        """The friction, in the natural units."""
+        return float(self.system.gamma)
+
+    @functools.cached_property
+    def potential(self) -> Terms:
+        """The Fourier components V_G of the potential, without its constant, for G = c @ reciprocal_lattice_vectors."""
+        return get_potential_terms(self.system)
+
+    @property
+    def cell_reciprocal_lattice_vectors(self) -> np.ndarray[Any, np.dtype[np.float64]]:
+        """The primitive reciprocal lattice vectors of the simulation cell, as rows."""
+        return self.reciprocal_lattice_vectors / self.n_periods
+
+    @property
     def n_dim(self) -> int:
         """The number of spatial dimensions."""
-        return self.cell_reciprocal_lattice_vectors.shape[0]
+        return self.system.n_dim
 
     @property
     def n_crystal_momenta(self) -> int:
@@ -67,7 +83,7 @@ class Model:
     @property
     def reciprocal_lattice_vectors(self) -> np.ndarray[Any, np.dtype[np.float64]]:
         """The primitive reciprocal lattice vectors of the potential, as rows."""
-        return self.cell_reciprocal_lattice_vectors * self.n_periods
+        return get_reciprocal_lattice_vectors(self.system, 1.0)
 
     @property
     def crystal_momenta(self) -> np.ndarray[Any, np.dtype[np.int64]]:
@@ -236,8 +252,9 @@ def build_model(
         system.units, length=length, time=time, momentum=system.m * length / time
     )
 
-    reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(system, length)
-    potential = get_potential_terms(system)
+    natural = system.with_units(units)
+    reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(natural, 1.0)
+    potential = get_potential_terms(natural)
     friction_directions = get_friction_directions(reciprocal_lattice_vectors)
     n_periods = _get_period_count(
         reciprocal_lattice_vectors, friction_directions, config.friction_tol
@@ -258,11 +275,8 @@ def build_model(
         + np.linalg.norm(reciprocal_lattice_vectors, axis=-1).max()
     )
     return Model(
-        units=units,
-        cell_reciprocal_lattice_vectors=reciprocal_lattice_vectors / n_periods,
+        system=natural,
         n_periods=n_periods,
-        potential=potential,
-        friction=system.units.frequency_into(system.gamma, units),
         friction_directions=friction_directions,
         plane_wave_vectors=get_vectors_within(reciprocal_lattice_vectors, radius),
         saddle_energy=saddle_energy,
