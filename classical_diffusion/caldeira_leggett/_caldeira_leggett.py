@@ -521,12 +521,12 @@ def solve_isf(
     times: FloatArray,
     *,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
-    isf_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
+    evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
 ) -> IsfResult:
     """Solve the Caldeira-Leggett master equation of a periodic system, and get its ISF.
 
     The ISF I(delta_k, t) = Tr[e^{i delta_k x} V(t) (rho e^{-i delta_k x})]
-    of the steady state rho is found at every time to isf_config.stop, by
+    of the steady state rho is found at every time to evolution_config.stop, by
     two-sided Lanczos (Pade via Lanczos, `get_reduced_evolution`). The
     solver is deterministic, so the ISF has no statistical error.
 
@@ -560,7 +560,7 @@ def solve_isf(
         cost nothing more.
     config
         The basis and linear solves, see `CaldeiraLeggettConfig`.
-    isf_config
+    evolution_config
         The convergence of the evolution, see `EvolutionConfig`.
 
     Raises
@@ -586,7 +586,7 @@ def solve_isf(
         jnp.asarray(sector.initial),
         jnp.asarray(sector.observable),
         system.units.time_into(folded.magnitudes, sector.model.units),
-        config=isf_config,
+        config=evolution_config,
         steady_state=None
         if sector.steady_state is None
         else jnp.asarray(sector.steady_state),
@@ -608,7 +608,7 @@ def get_slow_modes(
     n_modes: int | None = None,
     *,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
-    isf_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
+    evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
 ) -> SlowModes:
     """Get the slowest modes of the ISF of a periodic system at dK, by Jacobi-Davidson (`find_slow_modes`).
 
@@ -621,7 +621,7 @@ def get_slow_modes(
     which also misfits the hopping rate at large dK. The slow modes are
     also poles of the two-sided Lanczos recurrence of `solve_isf`, where
     their rates converge to 1e-8 early, but certifying each eigenvector to
-    isf_config.mode_rtol from the recurrence took 2.6-7 times the
+    evolution_config.mode_rtol from the recurrence took 2.6-7 times the
     applications of L of Jacobi-Davidson for H and Li on Cu(111) in 1D, and
     13-17 times for Na.
 
@@ -637,7 +637,7 @@ def get_slow_modes(
         steady state, so fewer are found.
     config
         The basis and linear solves, see `CaldeiraLeggettConfig`.
-    isf_config
+    evolution_config
         The convergence of the modes, see `EvolutionConfig`.
 
     Raises
@@ -673,7 +673,7 @@ def get_slow_modes(
         start,
         measurement,
         get_selection(n_modes, friction),
-        config=isf_config,
+        config=evolution_config,
     )
     return SlowModes(
         system=system,
@@ -768,7 +768,7 @@ def solve_rms(
     *,
     direction: tuple[float, ...] | None = None,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
-    isf_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
+    evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
 ) -> RmsResult:
     """Solve the Caldeira-Leggett master equation of a periodic system, and get its mean square displacement along a direction.
 
@@ -791,7 +791,7 @@ def solve_rms(
         The direction along which x is measured, by default the first axis.
     config
         The basis and linear solves, see `CaldeiraLeggettConfig`.
-    isf_config
+    evolution_config
         The convergence of the evolution, see `EvolutionConfig`.
 
     Raises
@@ -819,7 +819,7 @@ def solve_rms(
         direction=tuple(unit),
         units=model.units,
         config=config,
-        isf_config=isf_config,
+        evolution_config=evolution_config,
         response=state.response,
     )
     length = model.units.length_into(1.0, system.units)

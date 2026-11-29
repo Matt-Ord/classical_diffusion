@@ -193,7 +193,7 @@ def get_rms(  # ruff:ignore[too-many-arguments]
     direction: tuple[float, ...],
     units: UnitSystem,
     config: CaldeiraLeggettConfig,
-    isf_config: EvolutionConfig,
+    evolution_config: EvolutionConfig,
     response: ComplexArray | None = None,
 ) -> RmsResult:
     """Get the mean square displacement <(x(t) - x(0))^2> along a direction, at the times from zero.
@@ -234,7 +234,7 @@ def get_rms(  # ruff:ignore[too-many-arguments]
         second,
         _get_trace_observable(twist.first_derivative, rho),
         times,
-        config=isf_config,
+        config=evolution_config,
     ).values.real
     mean_square = 2 * diffusion * times + 2 * (decay[0] - decay)
     return RmsResult(
