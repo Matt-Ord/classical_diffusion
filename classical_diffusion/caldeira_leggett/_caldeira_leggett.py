@@ -81,7 +81,7 @@ class SteadyState:
 
     model: Model
     bands: Bands
-    density: np.ndarray[Any, np.dtype[np.complex128]]
+    density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
     """The density matrix in the basis of the bands, (n_crystal_momenta, n_bands, n_bands)."""
     diffusion: float
     """D along the first axis (`get_diffusion_coefficient`), in the natural units."""
@@ -148,7 +148,7 @@ _MAX_TRIES = 20
 
 
 def _get_edge(
-    model: Model, bands: Bands, density: np.ndarray[Any, np.dtype[np.complex128]]
+    model: Model, bands: Bands, density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
 ) -> tuple[float, float]:
     """Get the populations at the edge of the bands and of the plane waves.
 
@@ -158,7 +158,7 @@ def _get_edge(
     itself times D_free in D, as does the weight of each band on the
     outermost plane waves, which do not resolve it.
     """
-    population = np.real(np.einsum("kaa->ka", density))
+    population = np.real(np.einsum("kaa->ka", density_matrix))
     top = abs(float(population[:, -1].sum()))
     return top, abs(float(np.sum(population * get_edge_weight(model, bands))))
 
@@ -282,7 +282,11 @@ def _get_basis(  # ruff:ignore[too-many-locals]
     tries: list[tuple[SteadyState, float]] = []
     for _ in range(_MAX_TRIES):
         if not tries and start is not None:
-            model, bands, density = start.model, start.bands, start.density
+            model, bands, density_matrix = (
+                start.model,
+                start.bands,
+                start.density_matrix,
+            )
             energies = get_energies(model)
         else:
             model = build_model(system, config, cutoff=cutoff, plane_wave_factor=factor)
@@ -292,28 +296,28 @@ def _get_basis(  # ruff:ignore[too-many-locals]
         eigen = get_eigen(operators)
         guess = _project_last(tries, model, bands)
         if tries or start is None:
-            density = get_band_steady_state(
+            density_matrix = get_band_steady_state(
                 operators,
                 eigen,
                 bands.energies,
                 config,
-                None if guess is None else guess(tries[-1][0].density),
+                None if guess is None else guess(tries[-1][0].density_matrix),
             )
         diffusion, response = get_diffusion_coefficient(
             operators,
             eigen,
             derivative,
-            density,
+            density_matrix,
             config=config,
             initial_response=None if guess is None else guess(tries[-1][0].response),
         )
-        top, plane_waves = _get_edge(model, bands, density)
+        top, plane_waves = _get_edge(model, bands, density_matrix)
         tries.append(
             (
                 SteadyState(
                     model=model,
                     bands=bands,
-                    density=density,
+                    density_matrix=density_matrix,
                     diffusion=diffusion,
                     response=response,
                     error=np.inf,
@@ -341,7 +345,7 @@ def _get_basis(  # ruff:ignore[too-many-locals]
             energies,
             cutoff
             + _get_growth(
-                bands.energies, np.real(np.einsum("kaa->ka", density)), target
+                bands.energies, np.real(np.einsum("kaa->ka", density_matrix)), target
             ),
         )
     msg = (
@@ -424,7 +428,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         If the loss is not below the tolerance after _MAX_TRIES tries.
     """
     state = get_steady_state.load_or_call_uncached(system, config=config)
-    model, bands, density = state.model, state.bands, state.density
+    model, bands, density_matrix = state.model, state.bands, state.density_matrix
     # dK is split into the nearest point n @ cell_reciprocal_lattice_vectors and an offset
     # theta. Every operator shifts k by a multiple of cell_reciprocal_lattice_vectors, so k mod
     # cell_reciprocal_lattice_vectors is conserved, and rho e^{-i dK x} is in the sector of
@@ -448,7 +452,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         # S[kappa] = <kappa - dK, m| e^{-i dK x} |kappa, n>, and the block
         # (kappa - dK, kappa) of rho e^{-i dK x} is rho[kappa - dK] S[kappa]
         scattering = get_shift_operator(model, bands, shift)
-        initial = density[shifted_index] @ scattering
+        initial = density_matrix[shifted_index] @ scattering
         lost = abs(1 - complex(np.sum(scattering.conj() * initial)))
         if lost <= config.basis_tol:
             break
@@ -461,7 +465,9 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         )
         bands = get_bands(model)
         overlap = get_basis_map(state.model, state.bands, model, bands)
-        density = overlap @ state.density @ overlap.conj().swapaxes(-1, -2)
+        density_matrix = (
+            overlap @ state.density_matrix @ overlap.conj().swapaxes(-1, -2)
+        )
     else:
         msg = f"The bands did not hold rho e^(-i dK x) to {config.basis_tol:.0e}"
         raise RuntimeError(msg)
@@ -473,7 +479,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         shifted_index == np.arange(model.n_crystal_momenta)
     ):
         steady_state = (
-            state.density
+            state.density_matrix
             if model is state.model
             else get_band_steady_state(
                 operators, get_eigen(operators), bands.energies, config
@@ -817,7 +823,7 @@ def solve_rms(
     folded = fold_times(times)
     _warn_friction(system)
     state = _get_state(system, config, direction)
-    model, bands, rho = state.model, state.bands, state.density
+    model, bands, rho = state.model, state.bands, state.density_matrix
     operators, derivative, unit = _get_derivative(model, bands, direction)
     result = get_rms(
         operators,
