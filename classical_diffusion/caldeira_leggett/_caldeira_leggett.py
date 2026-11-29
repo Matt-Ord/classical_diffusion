@@ -79,7 +79,6 @@ class SteadyState:
     differ each time they are found, so the state keeps its own.
     """
 
-    model: Model
     bands: Bands
     density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
     """The density matrix in the basis of the bands, (n_crystal_momenta, n_bands, n_bands)."""
@@ -87,6 +86,11 @@ class SteadyState:
     """D along the first axis (`get_diffusion_coefficient`), in the natural units."""
     error: float
     """The error of D from the basis, relative to D, measured by the change of D in larger bases (`_get_basis`)."""
+
+    @property
+    def model(self) -> Model:
+        """The model of the bands."""
+        return self.bands.model
 
 
 def _get_steady_state_path(
@@ -146,7 +150,7 @@ _MAX_TRIES = 20
 
 
 def _get_edge(
-    model: Model, bands: Bands, density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
+    bands: Bands, density_matrix: np.ndarray[Any, np.dtype[np.complex128]]
 ) -> tuple[float, float]:
     """Get the populations at the edge of the bands and of the plane waves.
 
@@ -158,7 +162,7 @@ def _get_edge(
     """
     population = np.real(np.einsum("kaa->ka", density_matrix))
     top = abs(float(population[:, -1].sum()))
-    return top, abs(float(np.sum(population * get_edge_weight(model, bands))))
+    return top, abs(float(np.sum(population * get_edge_weight(bands))))
 
 
 def _get_growth(
@@ -183,7 +187,7 @@ def _get_growth(
 
 
 def _project_last(
-    tries: list[tuple[SteadyState, float]], model: Model, bands: Bands
+    tries: list[tuple[SteadyState, float]], bands: Bands
 ) -> (
     Callable[
         [np.ndarray[Any, np.dtype[np.complex128]]],
@@ -204,7 +208,7 @@ def _project_last(
         return None
     last = tries[-1][0]
     try:
-        overlap = get_basis_map(last.model, last.bands, model, bands)
+        overlap = get_basis_map(last.bands, bands)
     except KeyError:
         return None
     return lambda x: overlap @ x @ overlap.conj().swapaxes(-1, -2)
@@ -292,9 +296,9 @@ def _get_basis(  # ruff:ignore[too-many-locals]
             model = build_model(system, config, cutoff=cutoff, plane_wave_factor=factor)
             energies = get_energies(model)
             bands = get_bands(model, energies)
-        operators, derivative, _ = _get_derivative(model, bands, direction)
+        operators, derivative, _ = _get_derivative(bands, direction)
         eigen = get_eigen(operators)
-        guess = _project_last(tries, model, bands)
+        guess = _project_last(tries, bands)
         if tries or start is None:
             density_matrix = get_band_steady_state(
                 operators,
@@ -313,11 +317,10 @@ def _get_basis(  # ruff:ignore[too-many-locals]
             if guess is None or response is None
             else guess(response),
         )
-        top, plane_waves = _get_edge(model, bands, density_matrix)
+        top, plane_waves = _get_edge(bands, density_matrix)
         tries.append(
             (
                 SteadyState(
-                    model=model,
                     bands=bands,
                     density_matrix=density_matrix,
                     diffusion=diffusion,
@@ -452,7 +455,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     for _ in range(_MAX_TRIES):
         # S[kappa] = <kappa - dK, m| e^{-i dK x} |kappa, n>, and the block
         # (kappa - dK, kappa) of rho e^{-i dK x} is rho[kappa - dK] S[kappa]
-        scattering = get_shift_operator(model, bands, shift)
+        scattering = get_shift_operator(bands, shift)
         initial = density_matrix[shifted_index] @ scattering
         lost = abs(1 - complex(np.sum(scattering.conj() * initial)))
         if lost <= config.basis_tol:
@@ -465,16 +468,16 @@ def _get_sector(  # ruff:ignore[too-many-locals]
             ),
         )
         bands = get_bands(model)
-        overlap = get_basis_map(state.model, state.bands, model, bands)
+        overlap = get_basis_map(state.bands, bands)
         density_matrix = (
             overlap @ state.density_matrix @ overlap.conj().swapaxes(-1, -2)
         )
     else:
         msg = f"The bands did not hold rho e^(-i dK x) to {config.basis_tol:.0e}"
         raise RuntimeError(msg)
-    kicks = get_kick_matrices(model, bands)
+    kicks = get_kick_matrices(bands)
     operators = get_operators(bands.energies, kicks)
-    bra = get_offset_operators(model, bands, kicks, offset)
+    bra = get_offset_operators(bands, kicks, offset)
     steady_state = None
     if np.all(offset == 0) and np.all(
         shifted_index == np.arange(model.n_crystal_momenta)
@@ -763,16 +766,16 @@ def _get_state(
 
 
 def _get_derivative(
-    model: Model,
     bands: Bands,
     direction: tuple[float, ...] | None,
 ) -> tuple[Operators, Operators, np.ndarray[Any, np.dtype[np.float64]]]:
     """Get the operators, their twist derivative along the direction (by default the first axis), and its unit vector."""
+    model = bands.model
     unit = get_unit_vector_along_direction(model.n_dim, direction)
     operators, derivative = get_twist_derivative(
         bands.energies,
-        get_kick_matrices(model, bands),
-        get_velocity(model, bands, unit),
+        get_kick_matrices(bands),
+        get_velocity(bands, unit),
     )
     return operators, derivative, unit
 
@@ -825,7 +828,7 @@ def solve_rms(
     _warn_friction(system)
     state = _get_state(system, config, direction)
     model, bands, rho = state.model, state.bands, state.density_matrix
-    operators, derivative, unit = _get_derivative(model, bands, direction)
+    operators, derivative, unit = _get_derivative(bands, direction)
     result = get_rms(
         operators,
         get_eigen(operators),

@@ -25,6 +25,7 @@ class Bands:
     order, so every crystal momentum is handled at once.
     """
 
+    model: Model
     energies: np.ndarray[Any, np.dtype[np.float64]]
     """The band energies, (n_crystal_momenta, n_bands)."""
     vectors: np.ndarray[Any, np.dtype[np.complex128]]
@@ -102,7 +103,9 @@ def get_bands(
         for h in _get_hamiltonians(model)
     ]
     return Bands(
-        energies=np.array([e for e, _ in kept]), vectors=np.array([v for _, v in kept])
+        model=model,
+        energies=np.array([e for e, _ in kept]),
+        vectors=np.array([v for _, v in kept]),
     )
 
 
@@ -120,13 +123,12 @@ def get_next_cutoff(
     return bottom - max(energies.min(), model.saddle_energy) + 1e-6
 
 
-def get_edge_weight(
-    model: Model, bands: Bands
-) -> np.ndarray[Any, np.dtype[np.float64]]:
+def get_edge_weight(bands: Bands) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the weight of each band on the outermost plane waves, those within the longest primitive reciprocal lattice vector of the largest |k|, (n_crystal_momenta, n_bands).
 
     A band which the plane waves resolve has none there.
     """
+    model = bands.model
     norms = np.linalg.norm(_get_wavevectors(model), axis=-1)
     outer = (
         norms
@@ -136,20 +138,21 @@ def get_edge_weight(
 
 
 def get_basis_map(
-    old: Model, old_bands: Bands, new: Model, new_bands: Bands
+    old_bands: Bands, new_bands: Bands
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get <new, m|old, n> at each crystal momentum, (n_crystal_momenta, n_new, n_old), for plane waves of old which are all in new.
 
     Both models share the cell, so a state X in the old bands is
     W X W^dagger in the new ones, its projection onto their span.
     """
+    old, new = old_bands.model, new_bands.model
     index = {tuple(g): i for i, g in enumerate(new.plane_wave_vectors.tolist())}
     rows = np.array([index[tuple(g)] for g in old.plane_wave_vectors.tolist()])
     return new_bands.vectors[:, rows, :].conj().swapaxes(-1, -2) @ old_bands.vectors
 
 
 def get_shift_operator(
-    model: Model, bands: Bands, shift: IntVector
+    bands: Bands, shift: IntVector
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the band matrix elements of the operator e^{i q x}, for q = shift @ cell_reciprocal_lattice_vectors.
 
@@ -160,6 +163,7 @@ def get_shift_operator(
     D[kappa] = <kappa + shift, m| e^{i q x} |kappa, n>. Plane waves shifted
     outside the basis are dropped.
     """
+    model = bands.model
     target = get_shifted_momentum_index(model, shift)
     vectors = model.plane_wave_vectors
     n_plane_waves = len(vectors)
@@ -188,7 +192,7 @@ def get_shift_operator(
 
 
 def get_velocity(
-    model: Model, bands: Bands, direction: np.ndarray[Any, np.dtype[np.float64]]
+    bands: Bands, direction: np.ndarray[Any, np.dtype[np.float64]]
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the band matrix elements of the velocity k . direction, (n_crystal_momenta, n_bands, n_bands).
 
@@ -197,5 +201,6 @@ def get_velocity(
     to an offset of the grid along the direction, within the span of the
     bands (k . p perturbation theory).
     """
+    model = bands.model
     velocity = _get_wavevectors(model) @ direction
     return bands.vectors.conj().swapaxes(-1, -2) @ (velocity[..., None] * bands.vectors)

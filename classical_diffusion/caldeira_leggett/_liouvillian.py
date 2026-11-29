@@ -16,9 +16,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion.caldeira_leggett._bands import Bands
-    from classical_diffusion.caldeira_leggett._model import (
-        Model,
-    )
 
 _DEGENERATE_GAP = 1e-7
 """Bands closer in energy than this (k_B T) are treated as degenerate."""
@@ -148,15 +145,16 @@ def _diagonal(
     return energies[..., None] * np.eye(energies.shape[-1])
 
 
-def get_kick_matrices(model: Model, bands: Bands) -> _KickMatrices:
+def get_kick_matrices(bands: Bands) -> _KickMatrices:
     """Get the kicks e^{+-i q x} of each friction direction of the model, scaled to its Lindblad operators, in the bands."""
+    model = bands.model
     matrices, targets = [], []
     for direction, weight in model.friction_directions:
         for sign in (1, -1):
             c = tuple(sign * i for i in direction)
             q = np.array(c) @ model.cell_reciprocal_lattice_vectors
             prefactor = np.sqrt(4 * model.friction * weight) / (2 * np.linalg.norm(q))
-            matrices.append(prefactor * get_shift_operator(model, bands, c))
+            matrices.append(prefactor * get_shift_operator(bands, c))
             targets.append(get_shifted_momentum_index(model, c))
     return _KickMatrices(matrices=np.array(matrices), targets=np.array(targets))
 
@@ -213,7 +211,6 @@ def _build_operators(
 
 
 def get_offset_operators(
-    model: Model,
     bands: Bands,
     kicks: _KickMatrices,
     offset: np.ndarray[Any, np.dtype[np.float64]],
@@ -230,7 +227,7 @@ def get_offset_operators(
     and where the truncation splits a degenerate set of bands an arbitrarily
     different one.
     """
-    perturbation = get_velocity(model, bands, offset) + 0.5 * offset @ offset * np.eye(
+    perturbation = get_velocity(bands, offset) + 0.5 * offset @ offset * np.eye(
         bands.energies.shape[1]
     )
     offset_energies, w = np.linalg.eigh(_diagonal(bands.energies) + perturbation)
