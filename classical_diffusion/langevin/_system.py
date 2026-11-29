@@ -436,7 +436,9 @@ class PeriodicSystem(System):
             m=self.units.mass_into(self.m, units),
             lattice_vectors=self.units.length_into(self.lattice_vectors, units),
             terms=tuple(
-                FourierTerm(miller=t.miller, amplitude=t.amplitude * energy)
+                FourierTerm(
+                    miller=t.miller, amplitude=t.amplitude * energy, phase=t.phase
+                )
                 for t in self.terms
             ),
             units=units,
