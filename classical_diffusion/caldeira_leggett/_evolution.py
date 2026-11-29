@@ -55,28 +55,8 @@ _TRANSFER_BLOCK = 10
 # matches a dense exp(L t) to 5e-16. The error tests decide convergence.
 # The one exact breakdown, a measurement orthogonal to X_0 (F(0) = 0), is
 # cured by splitting the measurement (`get_reduced_evolution`).
-_EPS = float(np.finfo(float).eps)
 _FREQUENCIES = 16
 """The frequencies, from 1 to 1000 times the real part on each side of zero, at which the transform of F_m is compared between blocks before it is evaluated in time."""
-_ROUNDOFF = 1e-8
-"""The accuracy, relative to |F(0)| (or to the transform), above which convergence that has stalled is not round off.
-
-The two-sided recurrence has a floor in finite precision: over the 15
-benchmark cases, 800 steps changed F_m by at least 3e-16 (MSD) to 1.7e-9
-(H on Cu(111) in 2D at 0.05 |G|) per block. Asked for less than its
-floor, the recurrence stops once its error has not halved over _STALL
-evaluations below this, with a warning of the accuracy reached.
-"""
-_STALL = 4
-"""The blocks over which an error that has not halved has stalled at its floor."""
-_AGREEMENTS = 2
-"""The successive blocks over which a result must agree to within its tolerance.
-
-With one, the change of F_m over a block stopped H, Li and Na on Cu(111)
-in 1D and 2D (15 cases, stop 1e-4, 1e-6 and 1e-8, replayed from stored
-coefficients) with an error of up to 1.4 stop (sodium in 1D at 0.3 |G|,
-1e-8); with two, of up to 0.35 stop, for one block more.
-"""
 
 
 def _trace(x: jax.Array) -> jax.Array:
@@ -84,8 +64,6 @@ def _trace(x: jax.Array) -> jax.Array:
     return jnp.einsum("kaa->", x)
 
 
-_FALSE = jnp.zeros((), bool)
-_TRUE = jnp.ones((), bool)
 _LINES = 24
 """The most lines Re s' = a of the screen of the transform of F_m, a decade apart from 1 / span (`_screen`): T of width up to 1e23 / span."""
 
@@ -112,7 +90,7 @@ class _Progress:
     tolerance: jax.Array
     """The tolerance asked for, absolute."""
     floor: jax.Array
-    """The error, absolute, below which a stall is round off (_ROUNDOFF)."""
+    """The error, absolute, below which a stall is round off (1e-8)."""
     precision: jax.Array
     """The error, absolute, that round off of the recurrence leaves (`_Recurrence.roundoff`)."""
     errors: jax.Array
@@ -139,15 +117,16 @@ class _Progress:
         reached = jnp.maximum(self.tolerance, 2 * self.precision)
         index = jnp.arange(self.errors.shape[0])
         recent = jnp.where(
-            (index >= self.count - _STALL) & (index < self.count), self.errors, jnp.inf
+            # The blocks over which an error that has not halved has stalled at its floor.
+            (index >= self.count - 4) & (index < self.count),
+            self.errors,
+            jnp.inf,
         ).min()
-        before = jnp.where(index < self.count - _STALL, self.errors, jnp.inf).min()
-        stalled = (
-            (self.count > _STALL) & (recent <= self.floor) & (recent >= 0.5 * before)
-        )
+        before = jnp.where(index < self.count - 4, self.errors, jnp.inf).min()
+        stalled = (self.count > 4) & (recent <= self.floor) & (recent >= 0.5 * before)  # ruff:ignore[magic-value-comparison]
         return jnp.where(stalled, jnp.maximum(reached, 2 * recent), reached)
 
-    def append(self, error: jax.Array, *, where: jax.Array = _TRUE) -> _Progress:
+    def append(self, error: jax.Array, *, where: jax.Array | bool = True) -> _Progress:
         """Append an error, if where."""
         return dataclasses.replace(
             self,
@@ -231,7 +210,7 @@ class _Recurrence:
             alpha=jnp.zeros(capacity, complex),
             coupling=jnp.zeros(capacity, complex),
             steps=jnp.zeros((), int),
-            invariant=_FALSE,
+            invariant=jnp.zeros((), bool),
             roundoff=jnp.zeros(()),
         )
 
@@ -335,8 +314,8 @@ def _get_exact(
         - jax.scipy.special.gammaln(2 * k + 1.0)
         + 2 * width * span
     )
-    below = bound <= np.log(_EPS)
-    return below & jnp.concatenate([_FALSE[None], below[:-1]])
+    below = bound <= np.log(float(np.finfo(float).eps))
+    return below & jnp.concatenate([jnp.zeros((), bool)[None], below[:-1]])
 
 
 def _take(  # ruff:ignore[too-many-arguments]
@@ -373,7 +352,9 @@ def _take(  # ruff:ignore[too-many-arguments]
     kept = jnp.arange(steps) < first
     # <w_hat, v_hat> = beta delta is a sum of terms up to magnitude, so has a
     # relative error of eps magnitude / |beta delta|
-    roundoff = jnp.where(kept, _EPS * jnp.abs(magnitude) / jnp.abs(beta * delta), 0)
+    roundoff = jnp.where(
+        kept, float(np.finfo(float).eps) * jnp.abs(magnitude) / jnp.abs(beta * delta), 0
+    )
     m = recurrence.steps
     return _Recurrence(
         vectors=vectors,
@@ -399,7 +380,7 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
     *,
     max_steps: int,
 ) -> tuple[jax.Array, ...]:
-    """Run the recurrence of `_get_transfer` on the device until its value agrees over _AGREEMENTS blocks, the space is invariant, or max_steps; get the scale, steps, whether it is invariant or agreed, the value and the tolerance reached."""
+    """Run the recurrence of `_get_transfer` on the device until its value agrees over 2 blocks, the space is invariant, or max_steps; get the scale, steps, whether it is invariant or agreed, the value and the tolerance reached."""
     measurement /= (eigen.rates - shift).conj()
     scale = jnp.vdot(measurement, start)
 
@@ -407,7 +388,13 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
         recurrence, _progress, _last, agreed, _value = state
         return (
             ~recurrence.stopped
-            & (agreed < _AGREEMENTS)
+            # The successive blocks over which a result must agree to within its tolerance.
+            #
+            # With one, the change of F_m over a block stopped H, Li and Na on Cu(111)
+            # in 1D and 2D (15 cases, stop 1e-4, 1e-6 and 1e-8, replayed from stored
+            # coefficients) with an error of up to 1.4 stop (sodium in 1D at 0.3 |G|,
+            # 1e-8); with two, of up to 0.35 stop, for one block more.
+            & (agreed < 2)  # ruff:ignore[magic-value-comparison]
             & (recurrence.steps < max_steps)
         )
 
@@ -432,7 +419,14 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
         )
         progress = dataclasses.replace(
             progress,
-            floor=_ROUNDOFF * jnp.abs(value),
+            # The accuracy, relative to |F(0)| (or to the transform), above which convergence that has stalled is not round off.
+            #
+            # The two-sided recurrence has a floor in finite precision: over the 15
+            # benchmark cases, 800 steps changed F_m by at least 3e-16 (MSD) to 1.7e-9
+            # (H on Cu(111) in 2D at 0.05 |G|) per block. Asked for less than its
+            # floor, the recurrence stops once its error has not halved over 4
+            # evaluations below this, with a warning of the accuracy reached.
+            floor=(1e-8) * jnp.abs(value),
             precision=recurrence.roundoff * jnp.abs(value),
         )
         compared = jnp.isfinite(last) & ~recurrence.invariant
@@ -456,7 +450,7 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
         scale,
         recurrence.steps,
         recurrence.invariant,
-        agreed >= _AGREEMENTS,
+        agreed >= 2,  # ruff:ignore[magic-value-comparison]
         value,
         progress.reached,
     )
@@ -621,7 +615,9 @@ def _advance(  # ruff:ignore[too-many-arguments]
         )
         return recurrence, screen, progress, due
 
-    return jax.lax.while_loop(proceed, block, (recurrence, screen, progress, _FALSE))
+    return jax.lax.while_loop(
+        proceed, block, (recurrence, screen, progress, jnp.zeros((), bool))
+    )
 
 
 @partial(jax.jit, static_argnames=("chunk",))
@@ -696,7 +692,7 @@ def _judge(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, to
     )
     progress = progress.append(jnp.maximum(error, jnp.where(stopped, 0, screen.screen)))
     agreed = jnp.where(error <= progress.reached, agreed + 1, 0)
-    done = agreed >= jnp.where(stopped, 1, _AGREEMENTS)
+    done = agreed >= jnp.where(stopped, 1, 2)
     return values, progress, agreed, done, error
 
 
@@ -718,7 +714,7 @@ def _begin(  # ruff:ignore[too-many-arguments, too-many-positional-arguments]
         transforms=jnp.zeros((_LINES, 2 * _FREQUENCIES + 1), complex),
         lines=jnp.asarray(-1, int),
         screen=jnp.asarray(np.inf, float),
-        reset=_FALSE,
+        reset=jnp.zeros((), bool),
         due=jnp.zeros((), int),
     )
     return (
@@ -728,7 +724,7 @@ def _begin(  # ruff:ignore[too-many-arguments, too-many-positional-arguments]
         _Recurrence.start(start, measurement, scale, max_steps),
         screen,
         _Progress.start(tolerance, floor, max_steps),
-        (jnp.zeros(count, complex), _FALSE, jnp.zeros((), int)),
+        (jnp.zeros(count, complex), jnp.zeros((), bool), jnp.zeros((), int)),
     )
 
 
@@ -771,7 +767,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
         measurement,
         steady,
         tolerance,
-        _ROUNDOFF * tolerance / stop,
+        (1e-8) * tolerance / stop,
         max_steps=max_steps,
         count=len(times),
     )
@@ -841,12 +837,12 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
             ),
             chunk=chunk,
         )
-        last = (values[: len(times)], _TRUE, agreed)
+        last = (values[: len(times)], jnp.ones((), bool), agreed)
         # Evaluations O(m^2) at least m / spread steps apart, so that their
         # cost is at most about 6 times that of the last
         screen = dataclasses.replace(
             screen,
-            reset=_FALSE,
+            reset=jnp.zeros((), bool),
             due=jnp.asarray(
                 steps + max(_BLOCK, steps // spread // _BLOCK * _BLOCK), int
             ),
@@ -966,7 +962,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
 
     The recurrence has an accuracy floor in finite precision, from 1e-16 to
     2e-9 of |F(0)| on the benchmark: asked for less, it stops once its error
-    has stalled below _ROUNDOFF, with a warning of what it reached. The
+    has stalled below 1e-8, with a warning of what it reached. The
     floor is estimated as it goes, as eps times the cancellation in the
     inner products <w, v> summed over the steps (`_Lanczos.roundoff`): it
     is 1e-10 to 1e-9 on the benchmark, but at 4 |G| for hydrogen on

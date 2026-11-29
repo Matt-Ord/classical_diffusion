@@ -11,9 +11,6 @@ import numpy as np
 import scipy.linalg
 
 from classical_diffusion.caldeira_leggett._linear import (
-    INNER_RTOL,
-    MAXITER,
-    PASSES,
     EigenLiouvillian,
     apply_eigen,
     bicgstab,
@@ -36,46 +33,15 @@ class _Mode:
     """a = measure(r) c for the eigenvector r and its weight c in X_0, the weight of exp(lambda t) in the measurement."""
 
 
-_AMPLITUDE_TOL = 1e-8
-"""The smallest amplitude of a mode, relative to the measurement at t = 0, below which it is not looked for: modes the measurement cannot see, such as the steady state at dK = 0."""
-_INNER_RTOL = 0.1
-"""The residual reduction of each solve of the correction equation."""
-_INNER_MAXITER = 25
-"""The most GMRES iterations, each one application of L, of each solve of the correction equation.
-
-GMRES rather than BiCGSTAB (two applications per iteration, at most 25
-iterations): over the cases of _RESTART, 7.5% fewer applications of L in
-all, and Jacobi-Davidson needs 1,106 rather than 1,605 applications to find
-the 4 modes of the ISF of hydrogen on Cu(111) in 2D at 0.3 |G|. At most 35
-or 50 GMRES iterations need 1,137 and 1,205, and a reduction of 0.01
-rather than 0.1 needs 1,312.
-"""
-_RESTART = 20
-"""The most Ritz vectors kept when the search space restarts after a mode is found.
-
-The restart needs no application of L (`_Search.lock`), and keeping 20
-rather than 5 keeps more of the partners of a conjugate or degenerate
-group: over H, Li and Na on Cu(111) in 1D and H in 2D, 2.7% fewer
-applications of L.
-"""
-_INDEPENDENT = 1e-8
-"""The norm of a restart vector, once orthogonalized, below which it is dropped."""
-_STAGNATION = 1e-14
-"""The norm of a new search vector, once orthogonalized, below which the search has stagnated."""
-
-
 def _dot(a: jax.Array, b: jax.Array) -> jax.Array:
     """<a_i, b_j> for stacks of states a (k, ...) and b (m, ...)."""
     axes = tuple(range(1, a.ndim))
     return jnp.tensordot(a.conj(), b, axes=(axes, axes))
 
 
-_PAD = 8
-
-
 def _padded(q: jax.Array) -> jax.Array:
-    """Pad a stack of states with zeros to a multiple of _PAD, at least one, so that few sizes are compiled."""
-    size = _PAD * max(-(-len(q) // _PAD), 1)
+    """Pad a stack of states with zeros to a multiple of 8, at least one, so that few sizes are compiled."""
+    size = 8 * max(-(-len(q) // 8), 1)
     return jnp.concatenate([q, jnp.zeros((size - len(q), *q.shape[1:]), q.dtype)])
 
 
@@ -176,13 +142,13 @@ def _amplitude(  # ruff:ignore[too-many-arguments, too-many-positional-arguments
                 residual,
                 shift,
                 inner_rtol,
-                maxiter=MAXITER,
+                maxiter=1000,
                 method="bicgstab",
             ),
             rhs,
             rtol=jnp.asarray(rtol),
-            inner_rtol=INNER_RTOL,
-            passes=PASSES,
+            inner_rtol=(1e-4),
+            passes=20,
         )
         coefficient = jnp.vdot(vector, state - apply_eigen(eigen, y, shift))
         return coefficient, applications + 1, reached
@@ -272,7 +238,7 @@ class _Search:
     """The search of Jacobi-Davidson: the locked Schur vectors Q with T = Q^dagger L Q, and the search space V, with W = (1 - Q Q^dagger) L V.
 
     V and W are held in buffers on the device whose rows beyond `size` are
-    zero, grown _PAD rows at a time, so that each iteration compiles nothing
+    zero, grown 8 rows at a time, so that each iteration compiles nothing
     new, copies no state, and reads back only small arrays (`_expand`).
     """
 
@@ -329,7 +295,7 @@ class _Search:
         self.basis, self.images = _padded(basis), _padded(images)
 
     def expand(self, x: jax.Array, *, scale: float = 1.0) -> bool:
-        """Add x, orthogonalized, to the search space, unless less than _STAGNATION scale of it is new.
+        """Add x, orthogonalized, to the search space, unless less than 1e-14 scale of it is new.
 
         A correction already in the space means the search has stagnated. A
         restart vector is measured against its own norm.
@@ -347,10 +313,11 @@ class _Search:
             jnp.asarray(self.size),
             x,
             (self.start, self.measurement),
-            jnp.asarray(_STAGNATION * scale),
+            jnp.asarray((1e-14) * scale),
         )
         norm, column, row, diagonal, overlap, measured = jax.device_get(small)
-        if norm <= _STAGNATION * scale:
+        if norm <= (1e-14) * scale:
+            # The norm of a new search vector, once orthogonalized, below which the search has stagnated.
             return False
         self.applications += 1
         k = self.size
@@ -372,8 +339,17 @@ class _Search:
             _padded(jnp.stack([*self.locked, u])),
             -r,
             jnp.asarray(theta),
-            jnp.asarray(_INNER_RTOL),
-            maxiter=_INNER_MAXITER,
+            # The residual reduction of each solve of the correction equation.
+            jnp.asarray(0.1),
+            # The most GMRES iterations, each one application of L, of each solve of the correction equation.
+            #
+            # GMRES rather than BiCGSTAB (two applications per iteration, at most 25
+            # iterations): over the cases of 20, 7.5% fewer applications of L in
+            # all, and Jacobi-Davidson needs 1,106 rather than 1,605 applications to find
+            # the 4 modes of the ISF of hydrogen on Cu(111) in 2D at 0.3 |G|. At most 35
+            # or 50 GMRES iterations need 1,137 and 1,205, and a reduction of 0.01
+            # rather than 0.1 needs 1,312.
+            maxiter=25,
             method="gmres",
         )
         self.inner.append(inner)
@@ -394,7 +370,10 @@ class _Search:
         estimates = (self.measured @ right) * weights
         order = [int(j) for j in np.argsort(-values.real)]
         seen = [
-            j for j in order if abs(estimates[j]) >= _AMPLITUDE_TOL * self.reference
+            # The smallest amplitude of a mode, relative to the measurement at t = 0, below which it is not looked for: modes the measurement cannot see, such as the steady state at dK = 0.
+            j
+            for j in order
+            if abs(estimates[j]) >= (1e-8) * self.reference
         ]
         return _Ritz(
             values=values,
@@ -433,9 +412,16 @@ class _Search:
         """
         self.extend(u)
         s_0 = ritz.right[:, ritz.order[0]]
-        rest = ritz.right[:, ritz.order[1 : 1 + _RESTART]]
+        # The most Ritz vectors kept when the search space restarts after a mode is found.
+        #
+        # The restart needs no application of L (`_Search.lock`), and keeping 20
+        # rather than 5 keeps more of the partners of a conjugate or degenerate
+        # group: over H, Li and Na on Cu(111) in 1D and H in 2D, 2.7% fewer
+        # applications of L.
+        rest = ritz.right[:, ritz.order[1 : 1 + 20]]
         q, r = np.linalg.qr(rest - np.outer(s_0, s_0.conj() @ rest))
-        q = jnp.asarray(q[:, np.abs(np.diag(r)) > _INDEPENDENT])
+        # The norm of a restart vector, once orthogonalized, below which it is dropped.
+        q = jnp.asarray(q[:, np.abs(np.diag(r)) > (1e-8)])  # ruff:ignore[magic-value-comparison]
         basis = jnp.tensordot(q.T, self.basis[: self.size], axes=1)
         images = jnp.tensordot(q.T, self.images[: self.size], axes=1)
         images -= jnp.tensordot(_dot(u[None], images)[0], u[None], axes=0)[:, 0]

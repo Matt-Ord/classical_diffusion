@@ -1,4 +1,4 @@
-# cspell: ignore Gragg orthogonalizing _REORTHOGONALIZE orthogonalize vdot Golub Kahan bidiagonalization bidiagonal jitted argnums fori
+# cspell: ignore Gragg orthogonalizing 0.7 orthogonalize vdot Golub Kahan bidiagonalization bidiagonal jitted argnums fori
 """The Krylov methods of the classical solvers: a correlation [u, f(A) u] as a modal sum, the spaces of the time steps, and Ritz pairs.
 
 The Kramers operator in its real form is J-symmetric, L^T = J L J for J the
@@ -25,14 +25,6 @@ from classical_diffusion.kramers._lu import SparseFactor
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-_AGREEMENTS = 2
-"""The successive blocks over which a modal sum must agree: a slow mode of small weight can leave one block unchanged before the method finds it."""
-INVARIANT = 1e-13
-"""The norm of the next Krylov vector, relative to the projected operator, below which the Krylov space is invariant and the modes exact."""
-_REORTHOGONALIZE = 0.7
-"""The fraction of |w| left after Gram-Schmidt below which it is done a second time (Daniel, Gragg, Kaufman and Stewart 1976)."""
 
 
 @dataclass(kw_only=True)
@@ -67,7 +59,8 @@ class _Arnoldi:
             before = float(np.linalg.norm(w))
             overlap = basis.conj() @ w
             w -= overlap @ basis
-            if np.linalg.norm(w) < _REORTHOGONALIZE * before:
+            # The fraction of |w| left after Gram-Schmidt below which it is done a second time (Daniel, Gragg, Kaufman and Stewart 1976).
+            if np.linalg.norm(w) < 0.7 * before:
                 again = basis.conj() @ w
                 w -= again @ basis
                 overlap += again
@@ -75,7 +68,8 @@ class _Arnoldi:
             norm = float(np.linalg.norm(w))
             self.hessenberg[k + 1, k] = norm
             self.steps += 1
-            if norm <= INVARIANT * max(float(np.abs(overlap).max()), 1e-300):
+            # The norm of the next Krylov vector, relative to the projected operator, below which the Krylov space is invariant and the modes exact.
+            if norm <= (1e-13) * max(float(np.abs(overlap).max()), 1e-300):
                 self.invariant = True
                 return
             self.vectors[k + 1] = w / norm
@@ -93,9 +87,7 @@ def orthogonalize(
 
     def again(c: tuple) -> jax.Array:
         w, _, before, passes = c
-        return (passes == 0) | (
-            (passes == 1) & (jnp.linalg.norm(w) < _REORTHOGONALIZE * before)
-        )
+        return (passes == 0) | ((passes == 1) & (jnp.linalg.norm(w) < 0.7 * before))
 
     def body(c: tuple) -> tuple:
         w, overlap, _, passes = c
@@ -157,7 +149,7 @@ def _extend(  # ruff:ignore[too-many-arguments]
             functools.partial(project, vectors, k), factor.solve(vectors[k]), capacity
         )
         norm = jnp.linalg.norm(w)
-        invariant = norm <= INVARIANT * jnp.maximum(jnp.abs(overlap).max(), 1e-300)
+        invariant = norm <= (1e-13) * jnp.maximum(jnp.abs(overlap).max(), 1e-300)
         # At an invariant space v is not used (nor its overlap, the last recorded)
         v = w / norm
         record = jnp.concatenate([(v @ measurement)[None], overlap.at[k + 1].set(norm)])
@@ -177,10 +169,6 @@ def _grow(
     )
 
 
-_CAPACITY = 512
-"""The rows of the basis first held on the device; it doubles as needed (a new compile)."""
-
-
 class _DeviceArnoldi:
     """The Arnoldi method of A = factor^{-1} on the device (`_extend`), with H and the overlaps of the basis with the measurement brought to the host."""
 
@@ -193,12 +181,13 @@ class _DeviceArnoldi:
         padded = np.zeros(factor.size)
         padded[: start.size] = measurement
         self._first = float(u @ padded)
-        vectors = np.zeros((_CAPACITY, factor.size))
+        # The rows of the basis first held on the device; it doubles as needed (a new compile).
+        vectors = np.zeros((512, factor.size))
         vectors[0] = u
         with jax.enable_x64(new_val=True):
             self.measurement = jax.device_put(padded)
             self.vectors = jax.device_put(vectors)
-            self.records = jax.device_put(np.zeros((_CAPACITY, _CAPACITY + 1)))
+            self.records = jax.device_put(np.zeros((512, 512 + 1)))
         self._host = np.zeros((1, 1))
         self.steps = 0
         self.invariant = False
@@ -269,7 +258,7 @@ class _GolubKahan:
         stacked = np.array(basis)
         before = float(np.linalg.norm(w))
         w -= (stacked.conj() @ w) @ stacked
-        if np.linalg.norm(w) < _REORTHOGONALIZE * before:
+        if np.linalg.norm(w) < 0.7 * before:
             w -= (stacked.conj() @ w) @ stacked
         return w
 
@@ -280,7 +269,7 @@ class _GolubKahan:
             if k > 0:
                 r = self._orthogonalize(self.adjoint(self.images[-1]), self.vectors)
                 beta = float(np.linalg.norm(r))
-                if beta <= INVARIANT * max(self.diagonal[-1], 1e-300):
+                if beta <= (1e-13) * max(self.diagonal[-1], 1e-300):
                     self.invariant = True
                     return
                 self.upper.append(beta)
@@ -291,7 +280,7 @@ class _GolubKahan:
             self.steps += 1
             scale = max(self.upper[-1] if self.upper else 0.0, alpha, 1e-300)
             self.diagonal.append(alpha)
-            if alpha <= INVARIANT * scale:
+            if alpha <= (1e-13) * scale:
                 self.invariant = True
                 return
             self.images.append(p / alpha)
@@ -335,7 +324,7 @@ class KrylovProblem:
 
 
 def get_modal_sum(problem: KrylovProblem, start: np.ndarray) -> ModalSum:
-    """Get C = [u, f(A) u] as a modal sum, by the Arnoldi method, extended a block at a time until _AGREEMENTS blocks in a row change it by less than the tolerance.
+    """Get C = [u, f(A) u] as a modal sum, by the Arnoldi method, extended a block at a time until 2 blocks in a row change it by less than the tolerance.
 
     The basis is orthonormal, so the method cannot break down (it ends at
     an invariant space, where the modes are exact) and no mode is found
@@ -394,7 +383,7 @@ def get_modal_sum(problem: KrylovProblem, start: np.ndarray) -> ModalSum:
             < problem.tolerance
             else 0
         )
-        if agreed >= _AGREEMENTS:
+        if agreed >= 2:  # ruff:ignore[magic-value-comparison]
             return current
         previous = current
     msg = f"The Arnoldi method did not converge within {problem.max_steps} steps"
@@ -410,6 +399,7 @@ def get_slow_pairs(
     residual: float,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
+    # The successive blocks over which a modal sum must agree: a slow mode of small weight can leave one block unchanged before the method finds it.
 ]:
     """Get the eigenvalues and vectors (lambda, r) of the count slowest modes of A that start holds, as Ritz pairs of E = e^{A tau} (`propagate`).
 

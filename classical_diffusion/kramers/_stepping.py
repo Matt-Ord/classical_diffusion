@@ -13,7 +13,6 @@ import scipy.linalg
 
 from classical_diffusion.kramers._krylov import (
     BLOCK,
-    INVARIANT,
     orthogonalize,
     remove_block,
 )
@@ -40,10 +39,6 @@ def _x64[**P, R](function: Callable[P, R]) -> Callable[P, R]:
             return function(*args, **kwargs)
 
     return wrapped
-
-
-_PAD = 2
-"""The largest Hermite ladder offset: the friction in narrowed Hermite functions couples n to n +- 2."""
 
 
 @jax.tree_util.register_dataclass
@@ -325,7 +320,9 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
             forces=tuple((c, tuple(float(x) for x in f)) for c, f in shifts),
             coupling=tuple((c, tuple(float(x) for x in f)) for c, f in coupling),
             box=box,
-            margins=(_PAD,) * n_dim + tuple(int(r) for r in reach),
+            # The largest Hermite ladder offset (the friction couples n to n +- 2)
+            margins=(max(abs(o) for b in bands for o in b[0]),) * n_dim
+            + tuple(int(r) for r in reach),
             blocks=tuple(blocks),
         )
     return MatrixFreeOperator(kernel=kernel)
@@ -407,7 +404,7 @@ def _arnoldi(operator: MatrixFreeOperator, u: jax.Array, m: int) -> _Step:
     blocks, hessenberg, norm = _arnoldi_device(operator.kernel, u, m)
     h = np.asarray(hessenberg)
     scale = np.maximum(np.abs(np.triu(h[:-1])).max(axis=0), 1e-300)
-    invariant = np.flatnonzero(np.diagonal(h, -1) <= INVARIANT * scale)
+    invariant = np.flatnonzero(np.diagonal(h, -1) <= (1e-13) * scale)
     if len(invariant):
         h = h[: invariant[0] + 1, : invariant[0] + 1]
     return _Step(start=u, blocks=blocks, hessenberg=h, norm=float(norm))

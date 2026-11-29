@@ -52,10 +52,6 @@ def _symmetric_spectrum_hilbert(
     return omega / (2 * np.pi) * _real_digamma(omega / (2 * np.pi))
 
 
-_SHIFT = 8
-"""The steps of the recurrence psi(z + 1) = psi(z) + 1 / z which take 1 + i y to a z where the asymptotic series of psi is exact to round off (`_real_digamma`)."""
-
-
 def _real_digamma(
     y: np.ndarray[Any, np.dtype[np.float64]],
 ) -> np.ndarray[Any, np.dtype[np.float64]]:
@@ -80,13 +76,14 @@ def _real_digamma(
     )
     y = np.asarray(y, dtype=float)
     y2 = y * y
-    recurrence = sum(k / (k * k + y2) for k in range(1, _SHIFT + 1))
-    z = (_SHIFT + 1) + 1j * y
+    # The steps of the recurrence psi(z + 1) = psi(z) + 1 / z which take 1 + i y to a z where the asymptotic series of psi is exact to round off (`_real_digamma`).
+    recurrence = sum(k / (k * k + y2) for k in range(1, 8 + 1))
+    z = (8 + 1) + 1j * y
     w = 1 / (z * z)
     series = np.zeros_like(w)
     for c in reversed(asymptotic):
         series = (series + c) * w
-    psi = 0.5 * np.log((_SHIFT + 1) ** 2 + y2) - np.real(0.5 / z) + np.real(series)
+    psi = 0.5 * np.log((8 + 1) ** 2 + y2) - np.real(0.5 / z) + np.real(series)
     return psi - recurrence
 
 

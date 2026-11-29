@@ -31,7 +31,6 @@ from classical_diffusion.kramers._model import (
     get_plane_waves_within,
 )
 from classical_diffusion.kramers._overdamped import (
-    WEIGHT_FLOOR,
     get_slow_window_modes,
     scaled_delta_k,
 )
@@ -61,11 +60,6 @@ if TYPE_CHECKING:
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.simulation import TimeSpan
 
-_SHIFT = 1.0
-"""The shift sigma of the shift-invert Arnoldi method, in units of the thermal velocity over the length unit."""
-_GROW = 1.3
-"""The factor by which the Hermite order and the plane wave radius grow while the basis converges."""
-
 
 @dataclass(frozen=True, kw_only=True)
 class _Basis:
@@ -76,12 +70,14 @@ class _Basis:
 
     def grow_order(self) -> _Basis:
         return _Basis(
-            max_order=int(np.ceil(self.max_order * _GROW)), radius=self.radius
+            # The factor by which the Hermite order and the plane wave radius grow while the basis converges.
+            max_order=int(np.ceil(self.max_order * 1.3)),
+            radius=self.radius,
         )
 
     def grow_radius(self, model: Model) -> _Basis:
         """Grow the radius by 1.3, or to the next plane waves if that adds none."""
-        radius = self.radius * _GROW
+        radius = self.radius * 1.3
         lengths = np.linalg.norm(
             get_plane_waves_within(
                 model,
@@ -279,12 +275,14 @@ def _get_modes(
     few tens of solves give the correlation at every time.
     """
     operator = problem.operator
-    shift = scipy.sparse.identity(operator.shape[0], format="csr") * _SHIFT
+    # The shift sigma, in units of the thermal velocity over the length unit
+    sigma = 1.0
+    shift = scipy.sparse.identity(operator.shape[0], format="csr") * sigma
     modal = get_modal_sum(
         KrylovProblem(
             operator=factorize(shift - operator),
             parity=problem.parity,
-            rates_of=lambda mu: _SHIFT - 1 / mu,
+            rates_of=lambda mu: sigma - 1 / mu,
             span=float(times[-1]),
             error=error,
             tolerance=tol,
@@ -513,7 +511,7 @@ def get_slow_modes(
     rates, weights = modes.kept
     # A Ritz value of a mode the start barely holds can land anywhere, with
     # no weight
-    seen = np.abs(weights) > WEIGHT_FLOOR
+    seen = np.abs(weights) > (1e-12)  # ruff:ignore[magic-value-comparison]
     rates, weights = select_modes(rates[seen], weights[seen], n_modes)
     natural = model.units.time_into(1.0, system.units)
     return SlowModes(

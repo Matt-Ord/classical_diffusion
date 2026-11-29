@@ -222,10 +222,6 @@ def apply_eigen(eigen: EigenLiouvillian, y: jax.Array, shift: jax.Array) -> jax.
     return _join(apply_split(eigen, split(y), shift))
 
 
-_STAGNATION = 100
-"""The BiCGSTAB iterations over which a residual that has not halved has reached the floor of round off, which ends the pass (`bicgstab`)."""
-
-
 def bicgstab(  # ruff:ignore[too-many-arguments]
     operator: Callable[[jax.Array], jax.Array],
     rhs: jax.Array,
@@ -238,7 +234,7 @@ def bicgstab(  # ruff:ignore[too-many-arguments]
     """Solve A x = rhs from x = 0 by BiCGSTAB, and get the number of iterations, each two applications of A.
 
     It stops once |rhs - A x| <= rtol |rhs|, after maxiter iterations, once
-    the residual has not halved over _STAGNATION iterations, or on a
+    the residual has not halved over 100 iterations, or on a
     breakdown, which the next pass of `refine` recovers from. The vectors
     are complex arrays, or split arrays (`split`) with vdot = `inner` and
     scale = `multiply`, which saves splitting and joining them at each
@@ -251,14 +247,15 @@ def bicgstab(  # ruff:ignore[too-many-arguments]
     def proceed(carry: tuple) -> jax.Array:
         _x, r, _p, _v, rho, _alpha, omega, k, mark = carry
         norm = jnp.linalg.norm(r)
-        stagnant = (k > 0) & (k % _STAGNATION == 0) & (norm > mark / 2)
+        stagnant = (k > 0) & (k % 100 == 0) & (norm > mark / 2)
         return (k < maxiter) & (norm > target) & (rho != 0) & (omega != 0) & ~stagnant
 
     def iterate(carry: tuple) -> tuple:
         x, r, p, v, rho, alpha, omega, k, mark = carry
-        # The residual at the start of each _STAGNATION iterations
-        mark = jnp.where(k % _STAGNATION == 0, jnp.linalg.norm(r), mark)
+        # The residual at the start of each 100 iterations
+        mark = jnp.where(k % 100 == 0, jnp.linalg.norm(r), mark)
         rho_new = vdot(rhs, r)
+        # The BiCGSTAB iterations over which a residual that has not halved has reached the floor of round off, which ends the pass (`bicgstab`).
         p = r + scale((rho_new / rho) * (alpha / omega), p - scale(omega, v))
         v = operator(p)
         alpha = rho_new / vdot(rhs, v)
@@ -352,30 +349,26 @@ def check(reached: jax.Array, rtol: float) -> None:
     Raises
     ------
     RuntimeError
-        If the residual was still falling after PASSES passes.
+        If the residual was still falling after 20 passes.
     """
     if np.isnan(float(reached)):
-        msg = f"BiCGSTAB did not reach a residual of {rtol:.1e} in {PASSES} passes"
+        msg = f"BiCGSTAB did not reach a residual of {rtol:.1e} in {20} passes"
         raise RuntimeError(msg)
-
-
-MAXITER = 1000
-"""The most BiCGSTAB iterations in each pass of a linear solve (`refine`)."""
-INNER_RTOL = 1e-4
-"""The factor by which each pass of BiCGSTAB reduces the residual."""
-PASSES = 20
-"""The most passes of BiCGSTAB, each from the true residual.
-
-These were settings of `CaldeiraLeggettConfig` that nothing varied, and the
-coefficient solves of `get_slow_modes` had their own 10. For H, Li and Na on
-Cu(111) in 1D and H in 2D, every singular solve (steady state, D, the MSD
-responses) takes 3 passes and every coefficient solve 2.
-"""
 
 
 @partial(jax.jit, static_argnames=("maxiter",))
 def _solve_pass(
-    eigen: EigenLiouvillian, residual: jax.Array, rtol: jax.Array, *, maxiter: int
+    # The most passes of BiCGSTAB, each from the true residual.
+    #
+    # These were settings of `CaldeiraLeggettConfig` that nothing varied, and the
+    # coefficient solves of `get_slow_modes` had their own 10. For H, Li and Na on
+    # Cu(111) in 1D and H in 2D, every singular solve (steady state, D, the MSD
+    # responses) takes 3 passes and every coefficient solve 2.
+    eigen: EigenLiouvillian,
+    residual: jax.Array,
+    rtol: jax.Array,
+    *,
+    maxiter: int,
 ) -> tuple[jax.Array, jax.Array]:
     # Preconditioned on the right, L M y = residual with x = M y and M = N^-1,
     # so that the tolerance applies to the true residual rather than to
@@ -406,11 +399,13 @@ def _solve(
     zero = jnp.asarray(0j)
     correction, applications, reached = refine(
         lambda y: apply_split(eigen, y, zero),
-        lambda residual, rtol: _solve_pass(eigen, residual, rtol, maxiter=MAXITER),
+        # The most BiCGSTAB iterations in each pass of a linear solve (`refine`).
+        lambda residual, rtol: _solve_pass(eigen, residual, rtol, maxiter=1000),
         rhs - apply_split(eigen, initial, zero),
         rtol=jnp.asarray(rtol),
-        inner_rtol=INNER_RTOL,
-        passes=PASSES,
+        # The factor by which each pass of BiCGSTAB reduces the residual.
+        inner_rtol=(1e-4),
+        passes=20,
         scale=jnp.linalg.norm(rhs),
     )
     return initial + correction, applications + 1, reached
@@ -433,7 +428,7 @@ def solve(
     until it restarts, and a short restart can stall: for hydrogen on
     Cu(111) in 2D, GMRES(30) takes 18 times longer to find D, in 4 times the
     memory. It raises a RuntimeError if the residual is still falling after
-    PASSES passes.
+    20 passes.
 
     L is singular, and the round off of the trace of L X is larger in the
     eigenvectors of K, which are not orthogonal, than in the bands. Removing

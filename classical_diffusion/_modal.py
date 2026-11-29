@@ -6,9 +6,6 @@ from typing import Any
 
 import numpy as np
 
-_CHUNK = 2**22
-"""The most entries of exp(lambda_j t) evaluated at once."""
-
 
 def _phi_2(
     z: np.ndarray[Any, np.dtype[np.complex128]],
@@ -77,7 +74,8 @@ class ModalSum:
     ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """Get C(t) at the times, a chunk of times at a time."""
         rates, residues = self.kept
-        chunk = max(1, _CHUNK // max(len(rates), 1))
+        # The most entries of exp(lambda_j t) evaluated at once.
+        chunk = max(1, (2**22) // max(len(rates), 1))
         return np.concatenate(
             [
                 np.exp(np.outer(times[i : i + chunk], rates)) @ residues

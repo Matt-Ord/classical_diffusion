@@ -94,7 +94,8 @@ class _Generator:
                 span=float(times[-1]),
                 error=error,
                 tolerance=tol,
-                block=_BLOCK,
+                # The Golub-Kahan steps between evaluations of the modal sum.
+                block=8,
             ),
             start,
         )
@@ -115,12 +116,6 @@ def scaled_delta_k(
     return np.asarray(delta_k, dtype=float) / system.units.length_into(1.0, model.units)
 
 
-_BLOCK = 8
-"""The Golub-Kahan steps between evaluations of the modal sum."""
-WEIGHT_FLOOR = 1e-12
-"""The weight in the ISF below which a mode is not reported."""
-
-
 def get_slow_window_modes(
     modes_over: Callable[[float], ModalSum], window: float
 ) -> ModalSum:
@@ -130,7 +125,7 @@ def get_slow_window_modes(
     tol / (weight window), so a hop far slower than the first window (a
     barrier of 16 k_B T: 3e-3 relative over 20 / gamma) is resolved only
     once the window grows to its own decay time. Modes of weight below
-    WEIGHT_FLOOR, which are not reported, do not set the window.
+    1e-12, which are not reported, do not set the window.
 
     Raises
     ------
@@ -143,7 +138,7 @@ def get_slow_window_modes(
     for _ in range(max_windows):
         modes = modes_over(window)
         rates, weights = modes.kept
-        decaying = rates.real[(rates.real < 0) & (np.abs(weights) > WEIGHT_FLOOR)]
+        decaying = rates.real[(rates.real < 0) & (np.abs(weights) > (1e-12))]  # ruff:ignore[magic-value-comparison]
         slowest = window_decays / -decaying.max() if len(decaying) else window
         if slowest <= 1.5 * window:
             return modes
@@ -152,9 +147,7 @@ def get_slow_window_modes(
     raise RuntimeError(msg)
 
 
-_GROW = 1.3
-
-
+# The weight in the ISF below which a mode is not reported.
 def _converge_radius[R](
     model: Model,
     config: KramersConfig,
@@ -181,7 +174,7 @@ def _converge_radius[R](
     )
     previous = compute(get_plane_waves_within(model, radius))
     for _ in range(max_rounds):
-        radius *= _GROW
+        radius *= 1.3
         current = compute(get_plane_waves_within(model, radius))
         if change(previous, current) < config.tol / 3:
             return current
@@ -311,7 +304,7 @@ def get_slow_modes_overdamped(
         100 * model.friction / g**2,
     )
     rates, weights = modes.kept
-    seen = np.abs(weights) > WEIGHT_FLOOR
+    seen = np.abs(weights) > (1e-12)  # ruff:ignore[magic-value-comparison]
     rates, amplitudes = select_modes(rates[seen], weights[seen], n_modes)
     natural = model.units.time_into(1.0, system.units)
     return SlowModes(
