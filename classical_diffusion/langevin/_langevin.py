@@ -575,7 +575,7 @@ def _solve_many_overdamped_path[S: System](
     _key: jax.Array | None = None,
 ) -> Path:
     return Path(
-        f"overdamped_v2_{hash(system)}_{hash(time_span)}_{hash_array(initial_conditions)}_{hash(step_config)}{hash_key(_key)}.npz"
+        f"overdamped_{hash(system)}_{hash(time_span)}_{hash_array(initial_conditions)}_{hash(step_config)}{hash_key(_key)}.npz"
     )
 
 
@@ -639,7 +639,7 @@ def _solve_ensemble_overdamped_path[S: System](
     _key: jax.Array | None = None,
 ) -> Path:
     return Path(
-        f"overdamped_ensemble_v2_{hash(system)}_{hash(time_span)}_{n_samples}_{energy_range[0]}_{energy_range[1]}_{hash(step_config)}{hash_key(_key)}.npz"
+        f"overdamped_ensemble_{hash(system)}_{hash(time_span)}_{n_samples}_{energy_range[0]}_{energy_range[1]}_{hash(step_config)}{hash_key(_key)}.npz"
     )
 
 
