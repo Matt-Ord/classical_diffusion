@@ -311,7 +311,9 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
     expand = np.full(int(np.prod(box)), flat_box.size, np.int32)
     expand[flat_box.ravel()] = np.arange(flat_box.size)
     grid = np.indices(plane_wave_box).reshape(n_dim, -1).T + low
-    wavevector = (grid @ model.reciprocal - delta_k).T.reshape((n_dim, *plane_wave_box))
+    wavevector = (grid @ model.reciprocal_lattice_vectors - delta_k).T.reshape(
+        (n_dim, *plane_wave_box)
+    )
     reach = np.max(np.abs([c for c, _ in shifts] or [[0] * n_dim]), axis=0)
     with jax.enable_x64(new_val=True):
         kernel = _Kernel(

@@ -25,7 +25,7 @@ from classical_diffusion.caldeira_leggett._bands import (
     get_energies,
     get_next_cutoff,
     get_shift_operator,
-    get_shifted_kappa,
+    get_shifted_momentum_index,
     get_velocity,
 )
 from classical_diffusion.caldeira_leggett._config import (
@@ -45,7 +45,7 @@ from classical_diffusion.caldeira_leggett._linear import (
 )
 from classical_diffusion.caldeira_leggett._liouvillian import (
     Operators,
-    get_couplings,
+    get_kick_matrices,
     get_liouvillian,
     get_offset_operators,
     get_operators,
@@ -82,7 +82,7 @@ class SteadyState:
     model: Model
     bands: Bands
     density: np.ndarray[Any, np.dtype[np.complex128]]
-    """The density matrix in the basis of the bands, (n_kappa, n_bands, n_bands)."""
+    """The density matrix in the basis of the bands, (n_crystal_momenta, n_bands, n_bands)."""
     diffusion: float
     """D along the first axis (`get_diffusion_coefficient`), in the natural units."""
     response: np.ndarray[Any, np.dtype[np.complex128]]
@@ -425,30 +425,30 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     """
     state = get_steady_state.load_or_call_uncached(system, config=config)
     model, bands, density = state.model, state.bands, state.density
-    # dK is split into the nearest point n @ cell_reciprocal and an offset
-    # theta. Every operator shifts k by a multiple of cell_reciprocal, so k mod
-    # cell_reciprocal is conserved, and rho e^{-i dK x} is in the sector of
+    # dK is split into the nearest point n @ cell_reciprocal_lattice_vectors and an offset
+    # theta. Every operator shifts k by a multiple of cell_reciprocal_lattice_vectors, so k mod
+    # cell_reciprocal_lattice_vectors is conserved, and rho e^{-i dK x} is in the sector of
     # crystal momentum transfer s = -n. The offset is removed by the gauge
     # transformation X -> X e^{i theta x}, after which the bra evolves under
     # the operators of the Bloch states on the offset grid,
     # e^{-i theta x} O e^{i theta x} (`get_offset_operators`). The ISF is then
     # Tr[e^{i (dK - theta) x} X(t)], so any dK is reached with the same cell.
     scaled = np.asarray(delta_k) / system.units.length_into(1.0, model.units)
-    fraction = np.linalg.solve(model.cell_reciprocal.T, scaled)
+    fraction = np.linalg.solve(model.cell_reciprocal_lattice_vectors.T, scaled)
     n = np.rint(fraction).astype(int)
     shift = tuple(-int(i) for i in n)
     # An offset of round off, as dK = |G| has in the natural units, is none,
     # so that the sector of dK on the grid is exactly that of its point
     offset = np.where(np.abs(fraction - n) < _ON_GRID, 0.0, fraction - n) @ (
-        model.cell_reciprocal
+        model.cell_reciprocal_lattice_vectors
     )
-    shifted_kappa = get_shifted_kappa(model, shift)
+    shifted_index = get_shifted_momentum_index(model, shift)
     last: tuple[float, float] | None = None
     for _ in range(_MAX_TRIES):
         # S[kappa] = <kappa - dK, m| e^{-i dK x} |kappa, n>, and the block
         # (kappa - dK, kappa) of rho e^{-i dK x} is rho[kappa - dK] S[kappa]
         scattering = get_shift_operator(model, bands, shift)
-        initial = density[shifted_kappa] @ scattering
+        initial = density[shifted_index] @ scattering
         lost = abs(1 - complex(np.sum(scattering.conj() * initial)))
         if lost <= config.basis_tol:
             break
@@ -465,11 +465,13 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     else:
         msg = f"The bands did not hold rho e^(-i dK x) to {config.basis_tol:.0e}"
         raise RuntimeError(msg)
-    couplings = get_couplings(model, bands)
-    operators = get_operators(bands.energies, couplings)
-    bra = get_offset_operators(model, bands, couplings, offset)
+    kicks = get_kick_matrices(model, bands)
+    operators = get_operators(bands.energies, kicks)
+    bra = get_offset_operators(model, bands, kicks, offset)
     steady_state = None
-    if np.all(offset == 0) and np.all(shifted_kappa == np.arange(model.n_kappa)):
+    if np.all(offset == 0) and np.all(
+        shifted_index == np.arange(model.n_crystal_momenta)
+    ):
         steady_state = (
             state.density
             if model is state.model
@@ -479,7 +481,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
         )
     return _Sector(
         model=model,
-        eigen=get_eigen_liouvillian(get_liouvillian(operators, bra, shifted_kappa)),
+        eigen=get_eigen_liouvillian(get_liouvillian(operators, bra, shifted_index)),
         initial=initial,
         observable=scattering,
         delta_k=scaled,
@@ -761,7 +763,9 @@ def _get_derivative(
     """Get the operators, their twist derivative along the direction (by default the first axis), and its unit vector."""
     unit = get_unit_direction(model.n_dim, direction)
     operators, derivative = get_twist_derivative(
-        bands.energies, get_couplings(model, bands), get_velocity(model, bands, unit)
+        bands.energies,
+        get_kick_matrices(model, bands),
+        get_velocity(model, bands, unit),
     )
     return operators, derivative, unit
 

@@ -6,7 +6,7 @@ import numpy as np
 
 from classical_diffusion._periodic import (
     get_potential_terms,
-    get_reciprocal,
+    get_reciprocal_lattice_vectors,
     get_saddle_energy,
     get_vectors_within,
 )
@@ -30,22 +30,22 @@ class Model:
     The simulation cell holds n_periods periods of the potential along each
     lattice vector, so its crystal momenta are the integer vectors kappa of
     the reciprocal lattice of the cell, modulo n_periods. Every crystal
-    momentum has the plane waves k = kappa @ cell_reciprocal + G @ reciprocal,
+    momentum has the plane waves k = kappa @ cell_reciprocal_lattice_vectors + G @ reciprocal,
     for the same reciprocal lattice vectors G of the potential, in the same
     order.
     """
 
     units: UnitSystem
     """The natural units, in which hbar = m = k_B T = 1."""
-    cell_reciprocal: np.ndarray[Any, np.dtype[np.float64]]
+    cell_reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]]
     """The primitive reciprocal lattice vectors of the simulation cell, as rows."""
     n_periods: int
     potential: Terms
     """The Fourier components V_G of the potential, for G = sum_i c_i g_i."""
     friction: float
-    couplings: Terms
-    """The direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ cell_reciprocal."""
-    reciprocal_vectors: np.ndarray[Any, np.dtype[np.int64]]
+    friction_directions: Terms
+    """The direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ cell_reciprocal_lattice_vectors."""
+    plane_wave_vectors: np.ndarray[Any, np.dtype[np.int64]]
     """The reciprocal lattice vectors G of the potential in the plane wave basis, (n_plane_waves, n_dim)."""
     saddle_energy: float
     """The energy at which the classically allowed region first connects a site to its periodic images (`get_saddle_energy`)."""
@@ -57,26 +57,28 @@ class Model:
     @property
     def n_dim(self) -> int:
         """The number of spatial dimensions."""
-        return self.cell_reciprocal.shape[0]
+        return self.cell_reciprocal_lattice_vectors.shape[0]
 
     @property
-    def n_kappa(self) -> int:
+    def n_crystal_momenta(self) -> int:
         """The number of crystal momenta of the cell."""
         return self.n_periods**self.n_dim
 
     @property
-    def reciprocal(self) -> np.ndarray[Any, np.dtype[np.float64]]:
+    def reciprocal_lattice_vectors(self) -> np.ndarray[Any, np.dtype[np.float64]]:
         """The primitive reciprocal lattice vectors of the potential, as rows."""
-        return self.cell_reciprocal * self.n_periods
+        return self.cell_reciprocal_lattice_vectors * self.n_periods
 
     @property
-    def kappa(self) -> np.ndarray[Any, np.dtype[np.int64]]:
-        """The crystal momenta, (n_kappa, n_dim) (`_get_kappa`)."""
-        return _get_kappa(self.n_periods, self.n_dim)
+    def crystal_momenta(self) -> np.ndarray[Any, np.dtype[np.int64]]:
+        """The crystal momenta, (n_crystal_momenta, n_dim) (`_get_crystal_momenta`)."""
+        return _get_crystal_momenta(self.n_periods, self.n_dim)
 
 
-def _get_kappa(n_periods: int, n_dim: int) -> np.ndarray[Any, np.dtype[np.int64]]:
-    """Get the crystal momenta of a cell of n_periods along each axis, (n_kappa, n_dim), each in the range closest to zero.
+def _get_crystal_momenta(
+    n_periods: int, n_dim: int
+) -> np.ndarray[Any, np.dtype[np.int64]]:
+    """Get the crystal momenta of a cell of n_periods along each axis, (n_crystal_momenta, n_dim), each in the range closest to zero.
 
     They are in the order of their flat index, the C order of kappa mod n_periods.
     """
@@ -84,19 +86,19 @@ def _get_kappa(n_periods: int, n_dim: int) -> np.ndarray[Any, np.dtype[np.int64]
     return np.mod(np.stack(index, axis=-1) + n_periods // 2, n_periods) - n_periods // 2
 
 
-def get_potential(
-    reciprocal_vectors: np.ndarray[Any, np.dtype[np.int64]], potential: Terms
+def get_plane_wave_potential(
+    plane_wave_vectors: np.ndarray[Any, np.dtype[np.int64]], potential: Terms
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the potential in the plane waves, (n_plane_waves, n_plane_waves).
 
     It couples plane waves which differ by a reciprocal lattice vector, so
     it is the same at every crystal momentum.
     """
-    difference = reciprocal_vectors[:, None, :] - reciprocal_vectors[None, :, :]
-    coupling = np.zeros(difference.shape[:2], dtype=np.complex128)
+    difference = plane_wave_vectors[:, None, :] - plane_wave_vectors[None, :, :]
+    matrix = np.zeros(difference.shape[:2], dtype=np.complex128)
     for g, v_g in potential:
-        coupling[np.all(difference == np.array(g), axis=-1)] += v_g
-    return coupling
+        matrix[np.all(difference == np.array(g), axis=-1)] += v_g
+    return matrix
 
 
 def _get_obtuse_superbase(
@@ -125,7 +127,9 @@ def _get_obtuse_superbase(
         coefficients[i] *= -1
 
 
-def get_friction_directions(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -> Terms:
+def get_friction_directions(
+    reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]],
+) -> Terms:
     """Get the direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ reciprocal, which give isotropic friction.
 
     The operators of the direction q damp only the momentum along it, and
@@ -143,8 +147,8 @@ def get_friction_directions(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -
     reciprocal lattice, for square, hexagonal, cubic, fcc, bcc and random
     lattices in one to three dimensions).
     """
-    n_dim = reciprocal.shape[0]
-    lattice = 2 * np.pi * np.linalg.inv(reciprocal).T
+    n_dim = reciprocal_lattice_vectors.shape[0]
+    lattice = 2 * np.pi * np.linalg.inv(reciprocal_lattice_vectors).T
     superbase = _get_obtuse_superbase(lattice)
     vectors = superbase @ lattice
     gram = vectors @ vectors.T
@@ -164,7 +168,7 @@ def get_friction_directions(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -
     # One of each pair c, -c: the first non-zero component is positive
     first = directions[np.arange(len(directions)), np.argmax(directions != 0, axis=1)]
     directions *= np.sign(first)[:, None]
-    q = directions @ reciprocal
+    q = directions @ reciprocal_lattice_vectors
     weights = -gram[tuple(np.array(pairs).T)] * np.sum(q**2, axis=1) / (2 * np.pi) ** 2
     return tuple(
         (tuple(int(i) for i in c), float(w))
@@ -185,8 +189,8 @@ def _get_friction_error(q: float) -> float:
 
 
 def _get_period_count(
-    reciprocal: np.ndarray[Any, np.dtype[np.float64]],
-    couplings: Terms,
+    reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]],
+    friction_directions: Terms,
     friction_tol: float,
 ) -> int:
     """Get the fewest periods of the potential for which the friction error is below friction_tol.
@@ -195,7 +199,10 @@ def _get_period_count(
     q = c @ reciprocal / n, and the error is that of the longest
     (`_get_friction_error`).
     """
-    q_max = max(float(np.linalg.norm(c @ reciprocal)) for c, _ in couplings)
+    q_max = max(
+        float(np.linalg.norm(c @ reciprocal_lattice_vectors))
+        for c, _ in friction_directions
+    )
     n_periods = 1
     # Below the first zero of the error at q = 2 pi it grows with q
     while q_max / n_periods > np.pi or (
@@ -229,10 +236,12 @@ def build_model(
         system.units, length=length, time=time, momentum=system.m * length / time
     )
 
-    reciprocal = get_reciprocal(system, length)
+    reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(system, length)
     potential = get_potential_terms(system)
-    couplings = get_friction_directions(reciprocal)
-    n_periods = _get_period_count(reciprocal, couplings, config.friction_tol)
+    friction_directions = get_friction_directions(reciprocal_lattice_vectors)
+    n_periods = _get_period_count(
+        reciprocal_lattice_vectors, friction_directions, config.friction_tol
+    )
     saddle_energy, minimum = get_saddle_energy(potential, len(system.lattice_vectors))
     plane_wave_energy = plane_wave_factor * (saddle_energy + cutoff - minimum)
     # Every crystal momentum shares the vectors G, so they reach the kinetic
@@ -240,20 +249,22 @@ def build_model(
     # across the edge of the zone of the cell maps G to G + dG, with dG one of
     # the primitive vectors, so one more is added for every plane wave within
     # the cutoff to stay in the basis after a shift
-    kappa = _get_kappa(n_periods, len(reciprocal)) @ (reciprocal / n_periods)
+    crystal_momenta = _get_crystal_momenta(
+        n_periods, len(reciprocal_lattice_vectors)
+    ) @ (reciprocal_lattice_vectors / n_periods)
     radius = (
         np.sqrt(2 * plane_wave_energy)
-        + np.linalg.norm(kappa, axis=-1).max()
-        + np.linalg.norm(reciprocal, axis=-1).max()
+        + np.linalg.norm(crystal_momenta, axis=-1).max()
+        + np.linalg.norm(reciprocal_lattice_vectors, axis=-1).max()
     )
     return Model(
         units=units,
-        cell_reciprocal=reciprocal / n_periods,
+        cell_reciprocal_lattice_vectors=reciprocal_lattice_vectors / n_periods,
         n_periods=n_periods,
         potential=potential,
         friction=system.units.frequency_into(system.gamma, units),
-        couplings=couplings,
-        reciprocal_vectors=get_vectors_within(reciprocal, radius),
+        friction_directions=friction_directions,
+        plane_wave_vectors=get_vectors_within(reciprocal_lattice_vectors, radius),
         saddle_energy=saddle_energy,
         cutoff=cutoff,
         plane_wave_factor=plane_wave_factor,

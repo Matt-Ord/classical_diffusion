@@ -19,7 +19,7 @@ type Terms = tuple[tuple[IntVector, complex], ...]
 """Integer vectors, each with a weight: the Fourier components of a potential (complex, with V_{-G} = V_G^*), or the directions of the couplings (real)."""
 
 
-def get_reciprocal(
+def get_reciprocal_lattice_vectors(
     system: PeriodicSystem, length: float
 ) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the primitive reciprocal lattice vectors as rows, in units of 1 / length: a_i . g_j = 2 pi delta_ij."""
@@ -62,17 +62,17 @@ def get_potential_on_grid(
 
 
 def get_vectors_within(
-    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
+    reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]], radius: float
 ) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get every integer vector c with |c @ reciprocal| up to radius, (n, n_dim), in no particular order."""
-    n_dim = reciprocal.shape[0]
+    n_dim = reciprocal_lattice_vectors.shape[0]
     # |c @ reciprocal| >= s_min |c|, where s_min is the smallest singular value
-    s_min = np.linalg.svd(reciprocal, compute_uv=False).min()
+    s_min = np.linalg.svd(reciprocal_lattice_vectors, compute_uv=False).min()
     n_max = int(np.ceil(radius / s_min))
     grid = np.array(
         list(itertools.product(range(-n_max, n_max + 1), repeat=n_dim)), dtype=np.int64
     ).reshape(-1, n_dim)
-    return grid[np.linalg.norm(grid @ reciprocal, axis=-1) <= radius]
+    return grid[np.linalg.norm(grid @ reciprocal_lattice_vectors, axis=-1) <= radius]
 
 
 def _is_percolating(allowed: np.ndarray) -> bool:

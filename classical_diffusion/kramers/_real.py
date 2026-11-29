@@ -164,7 +164,7 @@ def get_force_shifts(
     out = []
     for c, v in model.potential:
         if any(c):
-            f = 1j * complex(v) * (np.array(c) @ model.reciprocal)
+            f = 1j * complex(v) * (np.array(c) @ model.reciprocal_lattice_vectors)
             out.append((tuple(int(i) for i in c), f.real, f.imag))
     return out
 
@@ -207,7 +207,7 @@ def build_real_operator(
     stencil applies the same operator (`build_matrix_free_operator`).
     """
     p, dp, friction = get_real_ladders(int(indices.sum(axis=1).max()), width)
-    k = vectors @ model.reciprocal - delta_k
+    k = vectors @ model.reciprocal_lattice_vectors - delta_k
     lookup = {tuple(int(i) for i in v): n for n, v in enumerate(get_rows(vectors))}
     shifts = get_force_shifts(model)
 

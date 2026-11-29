@@ -40,13 +40,13 @@ def get_gradient_operator(
     out_index = _get_index(extended)
     n_in = len(vectors)
     operator = np.zeros((model.n_dim, len(extended), n_in), dtype=np.complex128)
-    k_in = vectors @ model.reciprocal - delta_k
+    k_in = vectors @ model.reciprocal_lattice_vectors - delta_k
     rows = np.array([out_index[tuple(int(i) for i in v)] for v in get_rows(vectors)])
     operator[:, rows, np.arange(n_in)] += 1j * k_in.T
     for g, v_g in model.potential:
         if not any(g):
             continue
-        q = np.array(g) @ model.reciprocal
+        q = np.array(g) @ model.reciprocal_lattice_vectors
         rows = np.array(
             [out_index[tuple(int(i) for i in v)] for v in vectors + np.array(g)]
         )

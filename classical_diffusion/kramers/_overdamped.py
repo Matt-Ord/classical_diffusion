@@ -103,7 +103,7 @@ class _Generator:
         self, direction: np.ndarray[Any, np.dtype[np.float64]]
     ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """(e . grad V) w = -2 e . grad w, in the plane waves."""
-        k = self.vectors @ self.model.reciprocal @ direction
+        k = self.vectors @ self.model.reciprocal_lattice_vectors @ direction
         return -2j * k * self.amplitude
 
 
@@ -173,7 +173,10 @@ def _converge_radius[R](
     """
     vectors = get_plane_waves(model, config.amplitude_tol)
     radius = max(
-        float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1))), 1.0
+        float(
+            np.max(np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1))
+        ),
+        1.0,
     )
     previous = compute(get_plane_waves_within(model, radius))
     for _ in range(_MAX_ROUNDS):
@@ -302,7 +305,7 @@ def get_slow_modes_overdamped(
     """  # ruff:ignore[docstring-extraneous-exception]
     model = build_model(system)
     selection = get_selection(n_modes, model.friction)
-    g = float(np.min(np.linalg.norm(model.reciprocal, axis=-1)))
+    g = float(np.min(np.linalg.norm(model.reciprocal_lattice_vectors, axis=-1)))
     modes = get_slow_window_modes(
         lambda span: _get_isf_modes(system, delta_k, np.linspace(0, span, 400), config),
         100 * model.friction / g**2,

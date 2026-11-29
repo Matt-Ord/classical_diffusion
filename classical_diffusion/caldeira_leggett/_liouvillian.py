@@ -8,7 +8,7 @@ import numpy as np
 
 from classical_diffusion.caldeira_leggett._bands import (
     get_shift_operator,
-    get_shifted_kappa,
+    get_shifted_momentum_index,
     get_velocity,
 )
 
@@ -115,13 +115,13 @@ def _lamb_amplitude(
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Couplings:
+class _KickMatrices:
     """The operators sqrt(4 lambda w) e^{i q x} / (2 |q|) of each Lindblad operator, in the basis of the bands."""
 
     matrices: np.ndarray[Any, np.dtype[np.complex128]]
-    """<kappa + q, m| . |kappa, n>, (n_ops, n_kappa, n_bands, n_bands)."""
+    """<kappa + q, m| . |kappa, n>, (n_ops, n_crystal_momenta, n_bands, n_bands)."""
     targets: np.ndarray[Any, np.dtype[np.int64]]
-    """The index of kappa + q, (n_ops, n_kappa)."""
+    """The index of kappa + q, (n_ops, n_crystal_momenta)."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -129,11 +129,11 @@ class Operators:
     """The Lindblad operators and effective Hamiltonian, in the basis of the bands."""
 
     jumps: np.ndarray[Any, np.dtype[np.complex128]]
-    """<kappa + q, m| L_q |kappa, n>, (n_ops, n_kappa, n_bands, n_bands)."""
+    """<kappa + q, m| L_q |kappa, n>, (n_ops, n_crystal_momenta, n_bands, n_bands)."""
     targets: np.ndarray[Any, np.dtype[np.int64]]
-    """The index of kappa + q, (n_ops, n_kappa)."""
+    """The index of kappa + q, (n_ops, n_crystal_momenta)."""
     hamiltonian: np.ndarray[Any, np.dtype[np.complex128]]
-    """H - i/2 sum_j L_j^dagger L_j at each kappa, (n_kappa, n_bands, n_bands)."""
+    """H - i/2 sum_j L_j^dagger L_j at each kappa, (n_crystal_momenta, n_bands, n_bands)."""
 
 
 def _dagger(
@@ -148,21 +148,21 @@ def _diagonal(
     return energies[..., None] * np.eye(energies.shape[-1])
 
 
-def get_couplings(model: Model, bands: Bands) -> _Couplings:
-    """Get the couplings of the pair of Lindblad operators e^{+-i q x} of each direction of the model."""
+def get_kick_matrices(model: Model, bands: Bands) -> _KickMatrices:
+    """Get the kicks e^{+-i q x} of each friction direction of the model, scaled to its Lindblad operators, in the bands."""
     matrices, targets = [], []
-    for direction, weight in model.couplings:
+    for direction, weight in model.friction_directions:
         for sign in (1, -1):
             c = tuple(sign * i for i in direction)
-            q = np.array(c) @ model.cell_reciprocal
+            q = np.array(c) @ model.cell_reciprocal_lattice_vectors
             prefactor = np.sqrt(4 * model.friction * weight) / (2 * np.linalg.norm(q))
             matrices.append(prefactor * get_shift_operator(model, bands, c))
-            targets.append(get_shifted_kappa(model, c))
-    return _Couplings(matrices=np.array(matrices), targets=np.array(targets))
+            targets.append(get_shifted_momentum_index(model, c))
+    return _KickMatrices(matrices=np.array(matrices), targets=np.array(targets))
 
 
 def get_operators(
-    energies: np.ndarray[Any, np.dtype[np.float64]], couplings: _Couplings
+    energies: np.ndarray[Any, np.dtype[np.float64]], kicks: _KickMatrices
 ) -> Operators:
     """Build the Lindblad operators and effective Hamiltonian of bands of the given energies.
 
@@ -183,39 +183,39 @@ def get_operators(
     is a constant for e^{+-i q x}, but the part from the symmetric spectrum is
     not, and is added to H at each kappa (`_lamb_amplitude`).
     """
-    omega = _get_omega(energies, couplings)
+    omega = _get_omega(energies, kicks)
     return _build_operators(
-        energies, couplings, _bath_amplitude(omega), _lamb_amplitude(omega)
+        energies, kicks, _bath_amplitude(omega), _lamb_amplitude(omega)
     )
 
 
 def _get_omega(
-    energies: np.ndarray[Any, np.dtype[np.float64]], couplings: _Couplings
+    energies: np.ndarray[Any, np.dtype[np.float64]], kicks: _KickMatrices
 ) -> np.ndarray[Any, np.dtype[np.float64]]:
-    """Get E_b - E_a for each coupling, b at its target and a at its source."""
-    return energies[couplings.targets][..., :, None] - energies[:, None, :]
+    """Get E_b - E_a for each kick, b at its target and a at its source."""
+    return energies[kicks.targets][..., :, None] - energies[:, None, :]
 
 
 def _build_operators(
     energies: np.ndarray[Any, np.dtype[np.float64]],
-    couplings: _Couplings,
+    kicks: _KickMatrices,
     bath: np.ndarray[Any, np.dtype[np.float64]],
     lamb_amplitude: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> Operators:
-    """Get the operators from the bath and Lamb amplitudes of each coupling (`get_operators`)."""
-    coupling = couplings.matrices
-    jumps = coupling * bath
-    m = _dagger(coupling) @ (coupling * lamb_amplitude)
+    """Get the operators from the bath and Lamb amplitudes of each kick (`get_operators`)."""
+    kick = kicks.matrices
+    jumps = kick * bath
+    m = _dagger(kick) @ (kick * lamb_amplitude)
     lamb = np.sum(m + _dagger(m), axis=0)
     gamma = np.sum(_dagger(jumps) @ jumps, axis=0)
     hamiltonian = _diagonal(energies) + lamb - 0.5j * gamma
-    return Operators(jumps=jumps, targets=couplings.targets, hamiltonian=hamiltonian)
+    return Operators(jumps=jumps, targets=kicks.targets, hamiltonian=hamiltonian)
 
 
 def get_offset_operators(
     model: Model,
     bands: Bands,
-    couplings: _Couplings,
+    kicks: _KickMatrices,
     offset: np.ndarray[Any, np.dtype[np.float64]],
 ) -> Operators:
     """Get the operators e^{-i theta x} O e^{i theta x}, in the basis of the bands.
@@ -235,17 +235,17 @@ def get_offset_operators(
     )
     offset_energies, w = np.linalg.eigh(_diagonal(bands.energies) + perturbation)
     # The band m on the offset grid is sum_n w[kappa, n, m] |kappa, n>
-    w_target = w[couplings.targets]
+    w_target = w[kicks.targets]
     operators = get_operators(
         offset_energies,
-        _Couplings(
-            matrices=_dagger(w_target) @ couplings.matrices @ w,
-            targets=couplings.targets,
+        _KickMatrices(
+            matrices=_dagger(w_target) @ kicks.matrices @ w,
+            targets=kicks.targets,
         ),
     )
     return Operators(
         jumps=w_target @ operators.jumps @ _dagger(w),
-        targets=couplings.targets,
+        targets=kicks.targets,
         hamiltonian=w @ operators.hamiltonian @ _dagger(w),
     )
 
@@ -257,7 +257,7 @@ def _get_perturbed_function(
         | np.ndarray[Any, np.dtype[np.complex128]],
     ],
     f: np.ndarray[Any, np.dtype[np.float64]] | np.ndarray[Any, np.dtype[np.complex128]],
-    couplings: _Couplings,
+    kicks: _KickMatrices,
     energies: np.ndarray[Any, np.dtype[np.float64]],
     velocity: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> np.ndarray[Any, np.dtype[np.complex128]]:
@@ -276,9 +276,9 @@ def _get_perturbed_function(
     is the derivative of f, found by a central difference. f is the function
     at E_b - E_a (`_get_omega`).
     """
-    coupling = couplings.matrices
-    target_energies = energies[couplings.targets]
-    omega = _get_omega(energies, couplings)
+    kick = kicks.matrices
+    target_energies = energies[kicks.targets]
+    omega = _get_omega(energies, kicks)
     df = (function(omega + _DERIVATIVE_STEP) - function(omega - _DERIVATIVE_STEP)) / (
         2 * _DERIVATIVE_STEP
     )
@@ -298,20 +298,18 @@ def _get_perturbed_function(
 
     # The gap E_b - E_c of the bands (b, c) at the target
     m, v_degenerate = split(
-        velocity[couplings.targets],
+        velocity[kicks.targets],
         target_energies[..., :, None] - target_energies[..., None, :],
     )
-    out = f * (m @ coupling) - m @ (coupling * f) + df * (v_degenerate @ coupling)
+    out = f * (m @ kick) - m @ (kick * f) + df * (v_degenerate @ kick)
     # The gap E_a - E_c of the bands (c, a) at the source
     m, v_degenerate = split(velocity, energies[:, None, :] - energies[:, :, None])
-    return (
-        out + f * (coupling @ m) - (coupling * f) @ m - df * (coupling @ v_degenerate)
-    )
+    return out + f * (kick @ m) - (kick * f) @ m - df * (kick @ v_degenerate)
 
 
 def get_twist_derivative(
     energies: np.ndarray[Any, np.dtype[np.float64]],
-    couplings: _Couplings,
+    kicks: _KickMatrices,
     velocity: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> tuple[Operators, Operators]:
     """Get the operators (`get_operators`) and their derivative with the offset of the grid along a direction, of velocity v.
@@ -324,21 +322,19 @@ def get_twist_derivative(
     (`_get_perturbed_function`). The spectral functions at the energies of the
     bands are found once for both.
     """
-    omega = _get_omega(energies, couplings)
+    omega = _get_omega(energies, kicks)
     bath, lamb_amplitude = _bath_amplitude(omega), _lamb_amplitude(omega)
-    operators = _build_operators(energies, couplings, bath, lamb_amplitude)
-    jumps = _get_perturbed_function(
-        _bath_amplitude, bath, couplings, energies, velocity
-    )
-    m = _dagger(couplings.matrices) @ _get_perturbed_function(
-        _lamb_amplitude, lamb_amplitude, couplings, energies, velocity
+    operators = _build_operators(energies, kicks, bath, lamb_amplitude)
+    jumps = _get_perturbed_function(_bath_amplitude, bath, kicks, energies, velocity)
+    m = _dagger(kicks.matrices) @ _get_perturbed_function(
+        _lamb_amplitude, lamb_amplitude, kicks, energies, velocity
     )
     gamma = np.sum(_dagger(jumps) @ operators.jumps, axis=0)
     hamiltonian = (
         velocity + np.sum(m + _dagger(m), axis=0) - 0.5j * (gamma + _dagger(gamma))
     )
     return operators, Operators(
-        jumps=jumps, targets=couplings.targets, hamiltonian=hamiltonian
+        jumps=jumps, targets=kicks.targets, hamiltonian=hamiltonian
     )
 
 
@@ -347,7 +343,7 @@ def get_twist_derivative(
 class Liouvillian:
     """The Liouvillian of a sector rho_{kappa + s, kappa}, as a pytree of jax arrays.
 
-    A state X has shape (n_kappa, n_bands, n_bands), where X[kappa] is the
+    A state X has shape (n_crystal_momenta, n_bands, n_bands), where X[kappa] is the
     block <kappa + s, m| rho |kappa, n>, and
 
         L(X) = -i (K_ket X - X K_bra^dagger) + sum_j L_j,ket X L_j,bra^dagger
@@ -360,19 +356,19 @@ class Liouvillian:
     hamiltonian_ket: jax.Array
     hamiltonian_bra_dagger: jax.Array
     jumps_ket: jax.Array
-    """(n_ops, n_kappa, n_bands, n_bands), indexed by the kappa of the bra."""
+    """(n_ops, n_crystal_momenta, n_bands, n_bands), indexed by the kappa of the bra."""
     jumps_bra_dagger: jax.Array
     sources: jax.Array
-    """(n_ops, n_kappa), the index of kappa - q_j for each jump and kappa, from which the jump reaches kappa."""
+    """(n_ops, n_crystal_momenta), the index of kappa - q_j for each jump and kappa, from which the jump reaches kappa."""
 
 
 def get_liouvillian(
     ket: Operators,
     bra: Operators,
-    shifted_kappa: np.ndarray[Any, np.dtype[np.int64]] | None = None,
+    shifted_index: np.ndarray[Any, np.dtype[np.int64]] | None = None,
 ) -> Liouvillian:
-    """Get the Liouvillian of the sector whose ket is at shifted_kappa, the index of kappa + s, by default kappa."""
-    index = np.arange(len(bra.hamiltonian)) if shifted_kappa is None else shifted_kappa
+    """Get the Liouvillian of the sector whose ket is at shifted_index, the index of kappa + s, by default kappa."""
+    index = np.arange(len(bra.hamiltonian)) if shifted_index is None else shifted_index
     return Liouvillian(
         hamiltonian_ket=jnp.asarray(ket.hamiltonian[index]),
         hamiltonian_bra_dagger=jnp.asarray(_dagger(bra.hamiltonian)),

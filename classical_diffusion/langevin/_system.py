@@ -369,8 +369,8 @@ class PeriodicSystem(System):
 
         # Rows of the reciprocal basis b_i satisfy a_i . b_j = delta_ij, so the
         # term with Miller index n has wavevector g = 2 pi n . B and phase 2 pi n . u.
-        reciprocal = np.linalg.inv(lattice_vectors).T
-        wavevectors = 2 * np.pi * millers @ reciprocal
+        reciprocal_lattice_vectors = np.linalg.inv(lattice_vectors).T
+        wavevectors = 2 * np.pi * millers @ reciprocal_lattice_vectors
         offset = -_get_fourier_series_minimum(
             millers, amplitudes, phases if phased else None
         )

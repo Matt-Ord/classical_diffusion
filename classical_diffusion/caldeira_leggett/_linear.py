@@ -45,19 +45,19 @@ class EigenLiouvillian:
     """
 
     rates: jax.Array
-    """Z, (n_kappa, n_bands, n_bands)."""
+    """Z, (n_crystal_momenta, n_bands, n_bands)."""
     forward_ket: jax.Array
-    """K_j[s_j(kappa)] side by side over j at each kappa, where s_j(kappa) is the source from which the jump j reaches kappa, (n_kappa, n_bands, n_ops n_bands): as the blocks [Re; Im], (n_kappa, 2 n_bands, n_ops n_bands)."""
+    """K_j[s_j(kappa)] side by side over j at each kappa, where s_j(kappa) is the source from which the jump j reaches kappa, (n_crystal_momenta, n_bands, n_ops n_bands): as the blocks [Re; Im], (n_crystal_momenta, 2 n_bands, n_ops n_bands)."""
     forward_bra: jax.Array
-    """B_j[s] side by side over j at each source s, (n_kappa, n_bands, n_ops n_bands): as the blocks [[Re, Im], [-Im, Re]]."""
+    """B_j[s] side by side over j at each source s, (n_crystal_momenta, n_bands, n_ops n_bands): as the blocks [[Re, Im], [-Im, Re]]."""
     adjoint_ket: jax.Array
     """K_j[s]^dagger side by side at each s, the jumps of L^dagger, as forward_ket."""
     adjoint_bra: jax.Array
     """B_j[s_j(t)]^dagger side by side at each t, as forward_bra."""
     sources: jax.Array
-    """(n_kappa, n_ops), the source s_j(kappa) of each kappa and jump."""
+    """(n_crystal_momenta, n_ops), the source s_j(kappa) of each kappa and jump."""
     targets: jax.Array
-    """(n_kappa, n_ops), the kappa each jump reaches from kappa, the inverse of sources."""
+    """(n_crystal_momenta, n_ops), the kappa each jump reaches from kappa, the inverse of sources."""
     ket_vectors: jax.Array
     """A."""
     ket_inverse: jax.Array
@@ -71,9 +71,9 @@ def _dagger(x: np.ndarray) -> np.ndarray:
 
 
 def _row(x: np.ndarray) -> np.ndarray:
-    """Put the matrices (n_ops, n_kappa, n, n) side by side over the jumps at each kappa, (n_kappa, n, n_ops n)."""
-    n_ops, n_kappa, n, _ = x.shape
-    return x.transpose(1, 2, 0, 3).reshape(n_kappa, n, n_ops * n)
+    """Put the matrices (n_ops, n_crystal_momenta, n, n) side by side over the jumps at each kappa, (n_crystal_momenta, n, n_ops n)."""
+    n_ops, n_crystal_momenta, n, _ = x.shape
+    return x.transpose(1, 2, 0, 3).reshape(n_crystal_momenta, n, n_ops * n)
 
 
 def _left(x: np.ndarray) -> jax.Array:
@@ -100,7 +100,7 @@ def get_eigen_liouvillian(liouvillian: Liouvillian) -> EigenLiouvillian:
     sources = np.asarray(liouvillian.sources)
     # The jump j takes kappa to targets[j, kappa], as sources[j, targets[j, kappa]] = kappa
     targets = np.argsort(sources, axis=-1)
-    # K_j[s] and B_j[s], (n_ops, n_kappa, n_bands, n_bands), for the jump from s
+    # K_j[s] and B_j[s], (n_ops, n_crystal_momenta, n_bands, n_bands), for the jump from s
     ket = a_inverse[targets] @ np.asarray(liouvillian.jumps_ket) @ a
     bra = (
         b_dagger @ np.asarray(liouvillian.jumps_bra_dagger) @ b_inverse_dagger[targets]
@@ -174,12 +174,14 @@ def _jumps(
     [Re Y, Im Y] [[Re Q, Im Q], [-Im Q, Re Q]] = [Re YQ, Im YQ], and
     [Re P; Im P] [Re R, Im R] holds the four real products of P R.
     """
-    n_kappa, n_ops = gather.shape
+    n_crystal_momenta, n_ops = gather.shape
     n = y.shape[-2]
     pick = (gather, jnp.arange(n_ops))
-    right = (y @ bra).reshape(n_kappa, n, 2, n_ops, n)
-    right = right.transpose(0, 3, 1, 2, 4)[pick].reshape(n_kappa, n_ops * n, 2 * n)
-    out = (ket @ right).reshape(n_kappa, 2, n, 2, n)
+    right = (y @ bra).reshape(n_crystal_momenta, n, 2, n_ops, n)
+    right = right.transpose(0, 3, 1, 2, 4)[pick].reshape(
+        n_crystal_momenta, n_ops * n, 2 * n
+    )
+    out = (ket @ right).reshape(n_crystal_momenta, 2, n, 2, n)
     return jnp.concatenate(
         [out[:, 0, :, 0] - out[:, 1, :, 1], out[:, 0, :, 1] + out[:, 1, :, 0]],
         axis=-1,

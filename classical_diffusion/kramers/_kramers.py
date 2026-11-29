@@ -86,9 +86,11 @@ class _Basis:
         radius = self.radius * _GROW
         lengths = np.linalg.norm(
             get_plane_waves_within(
-                model, radius + 2 * np.max(np.linalg.norm(model.reciprocal, axis=-1))
+                model,
+                radius
+                + 2 * np.max(np.linalg.norm(model.reciprocal_lattice_vectors, axis=-1)),
             )
-            @ model.reciprocal,
+            @ model.reciprocal_lattice_vectors,
             axis=-1,
         )
         beyond = lengths[lengths > self.radius + 1e-9]
@@ -109,7 +111,9 @@ def _get_initial_basis(
     ISF and D of hydrogen, lithium and xenon in 1D grows as gamma^{-1/2}.
     """
     vectors = get_plane_waves(model, config.amplitude_tol)
-    radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
+    radius = float(
+        np.max(np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1))
+    )
     margin = 1 + 0.15 * model.friction ** (-1 / 3)
     return _Basis(
         max_order=int(max(30, 12 / np.sqrt(model.friction))),
@@ -137,7 +141,9 @@ def _get_initial_diffusion_basis(model: Model, config: KramersConfig) -> _Basis:
     energy = saddle - minimum
     root = np.sqrt(model.friction)
     vectors = get_plane_waves(model, np.sqrt(config.tol * np.exp(-energy)))
-    radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
+    radius = float(
+        np.max(np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1))
+    )
     return _Basis(
         max_order=int(np.ceil((4.6 + 4.3 * np.sqrt(2 * energy)) / root + 4)),
         radius=max(radius + (0.6 * energy + 0.5) / root, 1.0),
@@ -377,7 +383,9 @@ def _get_initial_stepped_basis(
     rather than 580k and 250k, in 16 s and 17 s rather than 97 s and 51 s.
     """
     vectors = get_plane_waves(model, config.tol)
-    radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
+    radius = float(
+        np.max(np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1))
+    )
     return _Basis(
         max_order=_get_initial_diffusion_basis(model, config).max_order,
         radius=max(radius + float(np.linalg.norm(delta_k)), 1.0),

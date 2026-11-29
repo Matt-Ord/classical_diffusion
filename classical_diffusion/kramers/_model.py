@@ -11,7 +11,7 @@ from classical_diffusion._periodic import (
     IntVector,
     get_potential_on_grid,
     get_potential_terms,
-    get_reciprocal,
+    get_reciprocal_lattice_vectors,
     get_vectors_within,
 )
 from classical_diffusion.system import unit_with_trajectory_scale
@@ -37,7 +37,7 @@ class Model:
     """
 
     units: UnitSystem
-    reciprocal: np.ndarray[Any, np.dtype[np.float64]]
+    reciprocal_lattice_vectors: np.ndarray[Any, np.dtype[np.float64]]
     """The primitive reciprocal lattice vectors, as rows, (n_dim, n_dim)."""
     potential: Terms
     """The Fourier components V_G of the potential in units of k_B T, for G = c @ reciprocal, with V_{-G} = V_G."""
@@ -46,7 +46,7 @@ class Model:
     @property
     def n_dim(self) -> int:
         """The number of spatial dimensions."""
-        return self.reciprocal.shape[0]
+        return self.reciprocal_lattice_vectors.shape[0]
 
 
 def build_model(system: PeriodicSystem) -> Model:
@@ -60,14 +60,16 @@ def build_model(system: PeriodicSystem) -> Model:
         time=length / velocity,
         momentum=system.m * velocity,
     )
-    reciprocal = get_reciprocal(system, length)
+    reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(system, length)
     potential = list(get_potential_terms(system))
     # The constant of the system puts the minimum of its potential at zero,
     # which keeps e^{-V / 2} of order one in the wells
-    potential.append(((0,) * len(reciprocal), complex(system.params[-1] / kbt)))
+    potential.append(
+        ((0,) * len(reciprocal_lattice_vectors), complex(system.params[-1] / kbt))
+    )
     return Model(
         units=units,
-        reciprocal=reciprocal,
+        reciprocal_lattice_vectors=reciprocal_lattice_vectors,
         potential=_merge(potential),
         friction=float(system.units.frequency_into(system.gamma, units)),
     )
@@ -140,7 +142,7 @@ def get_plane_waves(model: Model, tol: float) -> np.ndarray[Any, np.dtype[np.int
     n_max = 4
     while True:
         vectors, spectrum = _get_amplitude_spectrum(model, n_max)
-        lengths = np.linalg.norm(vectors @ model.reciprocal, axis=-1)
+        lengths = np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1)
         order = np.argsort(lengths, kind="stable")
         # The norm of what lies beyond each radius
         tail = np.sqrt(np.cumsum((spectrum[order] ** 2)[::-1])[::-1])
@@ -148,7 +150,7 @@ def get_plane_waves(model: Model, tol: float) -> np.ndarray[Any, np.dtype[np.int
         ok = np.flatnonzero(tail < tol)
         # The radius must be well inside the box, where every vector is kept
         inner = (
-            np.min(np.linalg.norm(model.reciprocal, axis=-1))
+            np.min(np.linalg.norm(model.reciprocal_lattice_vectors, axis=-1))
             * n_max
             / np.sqrt(model.n_dim)
         )
@@ -164,6 +166,6 @@ def get_plane_waves_within(
     model: Model, radius: float
 ) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the plane waves |G| <= radius, as integer vectors, shortest first."""
-    vectors = get_vectors_within(model.reciprocal, radius + 1e-12)
-    lengths = np.linalg.norm(vectors @ model.reciprocal, axis=-1)
+    vectors = get_vectors_within(model.reciprocal_lattice_vectors, radius + 1e-12)
+    lengths = np.linalg.norm(vectors @ model.reciprocal_lattice_vectors, axis=-1)
     return vectors[np.argsort(lengths, kind="stable")]
