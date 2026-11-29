@@ -13,7 +13,7 @@ from classical_diffusion._results import (
     SlowModes,
     fold_times,
     get_selection,
-    get_unit_direction,
+    get_unit_vector_along_direction,
     select_modes,
 )
 from classical_diffusion.kramers._config import DEFAULT_CONFIG, KramersConfig
@@ -352,7 +352,7 @@ def get_diffusion_constant_overdamped(
     """
     model = build_model(system)
     ratio = _get_diffusion_ratio(
-        model, get_unit_direction(model.n_dim, direction), config
+        model, get_unit_vector_along_direction(model.n_dim, direction), config
     )
     length = model.units.length_into(1.0, system.units)
     return (
@@ -471,7 +471,7 @@ def solve_rms_overdamped(
     folded = fold_times(times)
     model = build_model(system)
     natural = system.units.time_into(folded.magnitudes, model.units)
-    unit = get_unit_direction(model.n_dim, direction)
+    unit = get_unit_vector_along_direction(model.n_dim, direction)
     length = model.units.length_into(1.0, system.units)
     d0 = 1 / model.friction
     diffusion = d0 * _get_diffusion_ratio(model, unit, config)

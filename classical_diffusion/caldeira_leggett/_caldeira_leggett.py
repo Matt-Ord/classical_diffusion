@@ -15,7 +15,7 @@ from classical_diffusion._results import (
     check_mode_count,
     fold_times,
     get_selection,
-    get_unit_direction,
+    get_unit_vector_along_direction,
 )
 from classical_diffusion.caldeira_leggett._bands import (
     Bands,
@@ -767,7 +767,7 @@ def _get_derivative(
     direction: tuple[float, ...] | None,
 ) -> tuple[Operators, Operators, np.ndarray[Any, np.dtype[np.float64]]]:
     """Get the operators, their twist derivative along the direction (by default the first axis), and its unit vector."""
-    unit = get_unit_direction(model.n_dim, direction)
+    unit = get_unit_vector_along_direction(model.n_dim, direction)
     operators, derivative = get_twist_derivative(
         bands.energies,
         get_kick_matrices(model, bands),

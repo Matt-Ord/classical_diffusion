@@ -16,7 +16,7 @@ from classical_diffusion._results import (
     SlowModes,
     fold_times,
     get_selection,
-    get_unit_direction,
+    get_unit_vector_along_direction,
     select_modes,
 )
 from classical_diffusion.kramers._config import DEFAULT_CONFIG, KramersConfig
@@ -681,7 +681,7 @@ def get_diffusion_constant(
     """
     model = build_model(system)
     _check_friction(model)
-    unit = get_unit_direction(model.n_dim, direction)
+    unit = get_unit_vector_along_direction(model.n_dim, direction)
     _, diffusion, _ = _converge_basis(
         model,
         _get_initial_diffusion_basis(model, config),
@@ -729,7 +729,7 @@ def solve_rms(
     folded = fold_times(times)
     model = build_model(system)
     natural = system.units.time_into(folded.magnitudes, model.units)
-    unit = get_unit_direction(model.n_dim, direction)
+    unit = get_unit_vector_along_direction(model.n_dim, direction)
     length = model.units.length_into(1.0, system.units)
     if len(natural) == 1:
         # Only t = 0

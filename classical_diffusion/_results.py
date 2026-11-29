@@ -130,7 +130,7 @@ def get_long_time_isf(
     )
 
 
-def get_unit_direction(
+def get_unit_vector_along_direction(
     n_dim: int, direction: tuple[float, ...] | None
 ) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the unit vector along a direction, by default the first axis."""
