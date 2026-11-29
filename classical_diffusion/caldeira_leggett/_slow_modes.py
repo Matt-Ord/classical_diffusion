@@ -10,7 +10,6 @@ import jax.numpy as jnp
 import numpy as np
 import scipy.linalg
 
-from classical_diffusion._results import ModeCount, RateCut, Selection
 from classical_diffusion.caldeira_leggett._linear import (
     INNER_RTOL,
     MAXITER,
@@ -24,6 +23,7 @@ from classical_diffusion.caldeira_leggett._linear import (
 )
 
 if TYPE_CHECKING:
+    from classical_diffusion._results import ModeSelection
     from classical_diffusion.caldeira_leggett._config import EvolutionConfig
 
 
@@ -491,7 +491,7 @@ def find_slow_modes(
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
-    selection: Selection,
+    selection: ModeSelection,
     *,
     config: EvolutionConfig,
 ) -> tuple[list[_Mode], dict[str, int]]:
@@ -515,7 +515,7 @@ def _search(
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
-    selection: Selection,
+    selection: ModeSelection,
     *,
     config: EvolutionConfig,
 ) -> _Search:
@@ -539,7 +539,8 @@ def _search(
     """
     search = _Search(eigen=eigen, start=start, measurement=measurement)
     floor = 1e3 * np.finfo(float).eps * float(jnp.abs(eigen.rates).max())
-    target = selection.n_modes if isinstance(selection, ModeCount) else _MAX_MODES
+    by_rate = bool(np.isfinite(selection.rate))
+    target = _MAX_MODES if by_rate else selection.count
     search.expand(start)
     iterations = 0
     # The search space is empty once X_0 is in the span of the modes locked
@@ -549,8 +550,8 @@ def _search(
         theta = complex(ritz.values[j])
         u, r, norm = search.pair(ritz, j)
         if (
-            isinstance(selection, RateCut)
-            and search.locked
+            by_rate
+            and len(search.locked) >= selection.count
             and norm <= _ROUGH * abs(theta)
             and theta.real < -selection.rate
         ):

@@ -44,31 +44,12 @@ class SlowModes:
     """a_j."""
 
 
-SLOW_RATE = 0.25
-"""The decay rate below which a mode is slow, in units of the friction.
-
-A quarter of the friction is clear of the in-well vibrations, which decay at
-about half of it, and of the momentum relaxation, at about the friction:
-the modes below it are the hops between sites, and the exchange between
-sites of different kinds.
-"""
-
-
 @dataclass(frozen=True, kw_only=True)
-class ModeCount:
-    """Exactly n_modes modes."""
+class ModeSelection:
+    """At least count modes, slowest first, and every mode with Re lambda > -rate."""
 
-    n_modes: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class RateCut:
-    """Every mode with Re lambda > -rate, and at least one."""
-
+    count: int
     rate: float
-
-
-type Selection = ModeCount | RateCut
 
 
 def check_mode_count(n_modes: int | None) -> None:
@@ -84,8 +65,13 @@ def check_mode_count(n_modes: int | None) -> None:
         raise ValueError(msg)
 
 
-def get_selection(n_modes: int | None, friction: float) -> Selection:
-    """Get n_modes modes, or by default every mode slower than SLOW_RATE of the friction (in any units of 1 / time).
+def get_mode_selection(n_modes: int | None, friction: float) -> ModeSelection:
+    """Get the n_modes slowest modes, or by default every mode slower than a quarter of the friction, and at least one (in any units of 1 / time).
+
+    A quarter of the friction is clear of the in-well vibrations, which decay
+    at about half of it, and of the momentum relaxation, at about the
+    friction: the modes below it are the hops between sites, and the exchange
+    between sites of different kinds.
 
     Raises
     ------
@@ -94,24 +80,21 @@ def get_selection(n_modes: int | None, friction: float) -> Selection:
     """  # ruff:ignore[docstring-extraneous-exception]
     check_mode_count(n_modes)
     if n_modes is None:
-        return RateCut(rate=SLOW_RATE * friction)
-    return ModeCount(n_modes=n_modes)
+        return ModeSelection(count=1, rate=0.25 * friction)
+    return ModeSelection(count=n_modes, rate=-np.inf)
 
 
 def select_modes(
     rates: np.ndarray[Any, np.dtype[np.complex128]],
     amplitudes: np.ndarray[Any, np.dtype[np.complex128]],
-    selection: Selection,
+    selection: ModeSelection,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
 ]:
     """Get the modes the selection asks for, slowest first."""
     order = np.argsort(-rates.real, kind="stable")
     rates, amplitudes = rates[order], amplitudes[order]
-    if isinstance(selection, ModeCount):
-        count = selection.n_modes
-    else:
-        count = max(1, int(np.count_nonzero(rates.real > -selection.rate)))
+    count = max(selection.count, int(np.count_nonzero(rates.real > -selection.rate)))
     return rates[:count], amplitudes[:count]
 
 

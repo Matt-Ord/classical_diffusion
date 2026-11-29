@@ -12,7 +12,7 @@ from classical_diffusion._results import (
     RmsResult,
     SlowModes,
     fold_times,
-    get_selection,
+    get_mode_selection,
     get_unit_vector_along_direction,
     select_modes,
 )
@@ -294,7 +294,7 @@ def get_slow_modes_overdamped(
     delta_k
         The scattering wavevector, in the units of the system.
     n_modes
-        The number of modes, by default every mode slower than SLOW_RATE of
+        The number of modes, by default every mode slower than a quarter of
         the friction, and at least one.
     config
         The convergence, see `KramersConfig`.
@@ -305,7 +305,7 @@ def get_slow_modes_overdamped(
         If n_modes is negative.
     """  # ruff:ignore[docstring-extraneous-exception]
     model = build_model(system)
-    selection = get_selection(n_modes, model.friction)
+    selection = get_mode_selection(n_modes, model.friction)
     g = float(np.min(np.linalg.norm(model.reciprocal_lattice_vectors, axis=-1)))
     modes = get_slow_window_modes(
         lambda span: _get_isf_modes(system, delta_k, np.linspace(0, span, 400), config),

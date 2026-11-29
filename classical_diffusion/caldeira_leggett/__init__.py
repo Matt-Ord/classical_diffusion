@@ -4,7 +4,6 @@ The solver needs 64 bit floats in jax, `jax.config.update("jax_enable_x64", True
 """
 
 from classical_diffusion._results import (
-    SLOW_RATE,
     RmsResult,
     SlowModes,
     get_long_time_isf,
@@ -27,7 +26,6 @@ from classical_diffusion.caldeira_leggett._config import (
 __all__ = [
     "DEFAULT_CONFIG",
     "DEFAULT_EVOLUTION_CONFIG",
-    "SLOW_RATE",
     "CaldeiraLeggettConfig",
     "EvolutionConfig",
     "RmsResult",

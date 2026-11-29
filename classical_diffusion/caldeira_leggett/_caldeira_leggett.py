@@ -14,7 +14,7 @@ from classical_diffusion._results import (
     SlowModes,
     check_mode_count,
     fold_times,
-    get_selection,
+    get_mode_selection,
     get_unit_vector_along_direction,
 )
 from classical_diffusion.caldeira_leggett._bands import (
@@ -650,7 +650,7 @@ def get_slow_modes(
     delta_k
         The scattering wavevector, in the units of the system.
     n_modes
-        The number of modes, by default every mode slower than SLOW_RATE of
+        The number of modes, by default every mode slower than a quarter of
         the friction, and at least one. At dK = 0 the only mode seen is the
         steady state, so fewer are found.
     config
@@ -689,7 +689,7 @@ def get_slow_modes(
         eigen,
         start,
         measurement,
-        get_selection(n_modes, friction),
+        get_mode_selection(n_modes, friction),
         config=evolution_config,
     )
     return SlowModes(

@@ -10,12 +10,10 @@ import scipy.sparse
 from classical_diffusion._modal import ModalSum
 from classical_diffusion._periodic import get_saddle_energy
 from classical_diffusion._results import (
-    ModeCount,
-    RateCut,
     RmsResult,
     SlowModes,
     fold_times,
-    get_selection,
+    get_mode_selection,
     get_unit_vector_along_direction,
     select_modes,
 )
@@ -60,7 +58,7 @@ from classical_diffusion.util import timed
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from classical_diffusion._results import Selection
+    from classical_diffusion._results import ModeSelection
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.simulation import TimeSpan
 
@@ -486,7 +484,7 @@ def get_slow_modes(
     delta_k
         The scattering wavevector, in the units of the system.
     n_modes
-        The number of modes, by default every mode slower than SLOW_RATE of
+        The number of modes, by default every mode slower than a quarter of
         the friction, and at least one.
     config
         The convergence, see `KramersConfig`.
@@ -498,7 +496,7 @@ def get_slow_modes(
     """  # ruff:ignore[docstring-extraneous-exception]
     model = build_model(system)
     _check_friction(model)
-    selection = get_selection(n_modes, model.friction)
+    selection = get_mode_selection(n_modes, model.friction)
     scaled = scaled_delta_k(system, model, delta_k)
     window = 20 / model.friction
     if _is_stepped(model):
@@ -531,7 +529,7 @@ def get_slow_modes(
 def _get_stepped_slow_modes(
     model: Model,
     delta_k: np.ndarray[Any, np.dtype[np.float64]],
-    selection: Selection,
+    selection: ModeSelection,
     config: KramersConfig,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
@@ -564,8 +562,8 @@ def _get_stepped_slow_modes(
         ],
         state,
         duration=duration,
-        rate=2 * selection.rate if isinstance(selection, RateCut) else 0.0,
-        count=selection.n_modes if isinstance(selection, ModeCount) else 1,
+        rate=max(2 * selection.rate, 0.0),
+        count=selection.count,
         residual=config.tol * model.friction,
     )
     parity = problem.parity

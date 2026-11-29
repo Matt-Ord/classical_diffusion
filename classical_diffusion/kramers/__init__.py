@@ -6,7 +6,6 @@ error, to a tolerance (`KramersConfig`).
 """
 
 from classical_diffusion._results import (
-    SLOW_RATE,
     RmsResult,
     SlowModes,
     get_long_time_isf,
@@ -27,7 +26,6 @@ from classical_diffusion.kramers._overdamped import (
 
 __all__ = [
     "DEFAULT_CONFIG",
-    "SLOW_RATE",
     "KramersConfig",
     "RmsResult",
     "SlowModes",
