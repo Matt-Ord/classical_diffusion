@@ -2,20 +2,17 @@
 
 from dataclasses import dataclass
 from math import factorial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from classical_diffusion._results import ComplexArray, FloatArray
-
-type _BoolArray = np.ndarray[Any, np.dtype[np.bool_]]
 
 _CHUNK = 2**22
 """The most entries of exp(lambda_j t) evaluated at once."""
 
 
-def _phi_2(z: ComplexArray) -> ComplexArray:
+def _phi_2(
+    z: np.ndarray[Any, np.dtype[np.complex128]],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """(e^z - 1 - z) / z^2, by its series where |z| is small, so that a pole of rate zero has its exact limit 1 / 2."""
     small = np.abs(z) < 0.1  # ruff:ignore[magic-value-comparison]
     safe = np.where(small, 1.0, z)
@@ -31,16 +28,19 @@ def _phi_2(z: ComplexArray) -> ComplexArray:
 class ModalSum:
     """A correlation C(t) = sum_j r_j exp(lambda_j t) over its kept poles, from the poles and residues of a tridiagonal (`get_poles`)."""
 
-    rates: ComplexArray
+    rates: np.ndarray[Any, np.dtype[np.complex128]]
     """lambda_j."""
-    residues: ComplexArray
+    residues: np.ndarray[Any, np.dtype[np.complex128]]
     """r_j, with sum_j r_j = C(0)."""
-    stable: _BoolArray
+    stable: np.ndarray[Any, np.dtype[np.bool_]]
     """Whether each pole is kept (`of`)."""
 
     @staticmethod
     def of(
-        rates: ComplexArray, residues: ComplexArray, span: float, tolerance: float
+        rates: np.ndarray[Any, np.dtype[np.complex128]],
+        residues: np.ndarray[Any, np.dtype[np.complex128]],
+        span: float,
+        tolerance: float,
     ) -> ModalSum:
         """Keep the poles that decay, or grow by less than the tolerance over the span.
 
@@ -63,11 +63,18 @@ class ModalSum:
         return float(np.abs(self.residues[~self.stable]).sum())
 
     @property
-    def kept(self) -> tuple[ComplexArray, ComplexArray]:
+    def kept(
+        self,
+    ) -> tuple[
+        np.ndarray[Any, np.dtype[np.complex128]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]:
         """The rates and residues of the kept poles."""
         return self.rates[self.stable], self.residues[self.stable]
 
-    def values(self, times: FloatArray) -> ComplexArray:
+    def values(
+        self, times: np.ndarray[Any, np.dtype[np.float64]]
+    ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """Get C(t) at the times, a chunk of times at a time."""
         rates, residues = self.kept
         chunk = max(1, _CHUNK // max(len(rates), 1))
@@ -79,13 +86,17 @@ class ModalSum:
             or [np.zeros(0, complex)]
         )
 
-    def transfer(self, s: complex | np.ndarray) -> ComplexArray:
+    def transfer(
+        self, s: complex | np.ndarray
+    ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """Get the Laplace transform of C at each s, sum_j r_j / (s - lambda_j)."""
         rates, residues = self.kept
         s = np.asarray(s, dtype=complex)
         return (residues / (s[..., None] - rates)).sum(axis=-1)
 
-    def double_integral(self, times: FloatArray) -> ComplexArray:
+    def double_integral(
+        self, times: np.ndarray[Any, np.dtype[np.float64]]
+    ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """Get int_0^t (t - u) C(u) du at the times, exactly: sum_j r_j t^2 phi_2(lambda_j t)."""
         rates, residues = self.kept
         t = np.asarray(times, dtype=float)[:, None]

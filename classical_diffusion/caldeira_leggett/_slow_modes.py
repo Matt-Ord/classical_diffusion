@@ -3,7 +3,7 @@
 # cspell: ignore maxiter bicgstab vdot eigenpair finfo
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +25,6 @@ from classical_diffusion.caldeira_leggett._linear import (
 
 if TYPE_CHECKING:
     from classical_diffusion.caldeira_leggett._config import EvolutionConfig
-    from classical_diffusion.caldeira_leggett._model import ComplexArray
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -216,10 +215,10 @@ def _amplitude(  # ruff:ignore[too-many-arguments, too-many-positional-arguments
 class _Ritz:
     """The Ritz pairs of the search space the measurement sees, slowest first."""
 
-    values: ComplexArray
-    right: ComplexArray
+    values: np.ndarray[Any, np.dtype[np.complex128]]
+    right: np.ndarray[Any, np.dtype[np.complex128]]
     """The Ritz vectors in the search space, (n, n), columns of unit norm."""
-    weights: ComplexArray
+    weights: np.ndarray[Any, np.dtype[np.complex128]]
     """c of each pair, relative to |X_0|."""
     order: list[int]
 
@@ -287,17 +286,25 @@ class _Search:
     start: jax.Array
     measurement: jax.Array
     locked: list[jax.Array] = field(default_factory=list)
-    schur: ComplexArray = field(default_factory=lambda: np.zeros((0, 0), complex))
+    schur: np.ndarray[Any, np.dtype[np.complex128]] = field(
+        default_factory=lambda: np.zeros((0, 0), complex)
+    )
     basis: jax.Array = field(init=False)
     """V, orthonormal, in its first `size` rows."""
     images: jax.Array = field(init=False)
     """W."""
     size: int = 0
-    projected: ComplexArray = field(default_factory=lambda: np.zeros((0, 0), complex))
+    projected: np.ndarray[Any, np.dtype[np.complex128]] = field(
+        default_factory=lambda: np.zeros((0, 0), complex)
+    )
     """V^dagger W, kept as V grows, rather than k^2 products of states each iteration."""
-    overlaps: ComplexArray = field(default_factory=lambda: np.zeros(0, complex))
+    overlaps: np.ndarray[Any, np.dtype[np.complex128]] = field(
+        default_factory=lambda: np.zeros(0, complex)
+    )
     """V^dagger X_0."""
-    measured: ComplexArray = field(default_factory=lambda: np.zeros(0, complex))
+    measured: np.ndarray[Any, np.dtype[np.complex128]] = field(
+        default_factory=lambda: np.zeros(0, complex)
+    )
     """<measurement, V>."""
     applications: int = 0
     """The applications of L to find the modes."""

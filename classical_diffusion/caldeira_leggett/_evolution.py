@@ -5,7 +5,7 @@ import dataclasses
 import warnings
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 import jax.numpy as jnp
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion.caldeira_leggett._config import EvolutionConfig
-    from classical_diffusion.caldeira_leggett._model import ComplexArray, FloatArray
+
 
 _BLOCK = 25
 """The Lanczos steps of each block, after which convergence is checked.
@@ -530,7 +530,7 @@ def get_measurement(eigen: EigenLiouvillian, observable: jax.Array) -> jax.Array
 class _Evolution:
     """A measurement of exp(L t) X_0 at the times, and how it was found."""
 
-    values: ComplexArray
+    values: np.ndarray[Any, np.dtype[np.complex128]]
     applications: dict[str, int]
     """The applications of L and of L^dagger: for the evolution (lanczos), and for the transfer function at 1 / span (transfer)."""
 
@@ -747,7 +747,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     tolerance: float,
     stop: float,
     steady: jax.Array,
@@ -892,8 +892,11 @@ def _prepare(
 
 
 def _get_exact_values(
-    alpha: jax.Array, coupling: jax.Array, steps: int, times: FloatArray
-) -> ComplexArray:
+    alpha: jax.Array,
+    coupling: jax.Array,
+    steps: int,
+    times: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get F_m(t) / F(0) = e_1^T exp(T_m t) e_1 at the times, from T_m itself rather than its poles.
 
     Once the space is invariant T_m is exact, but its poles can still be ill
@@ -920,7 +923,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
     eigen: EigenLiouvillian,
     initial: jax.Array,
     observable: jax.Array,
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     config: EvolutionConfig,
     steady_state: jax.Array | None = None,

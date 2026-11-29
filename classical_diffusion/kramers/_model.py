@@ -3,7 +3,7 @@
 # cspell: ignore ifftn fftn
 import itertools
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion._periodic import Terms
-    from classical_diffusion._results import ComplexArray, FloatArray, IntArray
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.system import UnitSystem
 
@@ -38,7 +37,7 @@ class Model:
     """
 
     units: UnitSystem
-    reciprocal: FloatArray
+    reciprocal: np.ndarray[Any, np.dtype[np.float64]]
     """The primitive reciprocal lattice vectors, as rows, (n_dim, n_dim)."""
     potential: Terms
     """The Fourier components V_G of the potential in units of k_B T, for G = c @ reciprocal, with V_{-G} = V_G."""
@@ -81,12 +80,12 @@ def _merge(terms: list[tuple[IntVector, complex]]) -> Terms:
     return tuple((g, v) for g, v in out.items() if v != 0)
 
 
-def get_rows(array: IntArray) -> list[tuple[int, ...]]:
+def get_rows(array: np.ndarray[Any, np.dtype[np.int64]]) -> list[tuple[int, ...]]:
     """Get the rows of an integer array, as tuples of ints."""
     return [tuple(row) for row in array.tolist()]
 
 
-def _get_box_vectors(n_max: int, n_dim: int) -> IntArray:
+def _get_box_vectors(n_max: int, n_dim: int) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get every integer vector with components in [-n_max, n_max], (n, n_dim)."""
     return np.array(
         list(itertools.product(range(-n_max, n_max + 1), repeat=n_dim)), dtype=np.int64
@@ -94,8 +93,12 @@ def _get_box_vectors(n_max: int, n_dim: int) -> IntArray:
 
 
 def _get_grid_function(
-    model: Model, n_grid: int, f: Callable[[FloatArray], FloatArray]
-) -> ComplexArray:
+    model: Model,
+    n_grid: int,
+    f: Callable[
+        [np.ndarray[Any, np.dtype[np.float64]]], np.ndarray[Any, np.dtype[np.float64]]
+    ],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the Fourier coefficients c_G, G in [-n_grid / 2, n_grid / 2)^d, of f(V(u)) for u on a grid of the unit cell, by FFT."""
     values = get_potential_on_grid(model.potential, model.n_dim, n_grid)
     return np.fft.fftn(f(values)) / n_grid**model.n_dim
@@ -103,17 +106,21 @@ def _get_grid_function(
 
 def get_fourier_coefficients(
     model: Model,
-    vectors: IntArray,
-    f: Callable[[FloatArray], FloatArray],
+    vectors: np.ndarray[Any, np.dtype[np.int64]],
+    f: Callable[
+        [np.ndarray[Any, np.dtype[np.float64]]], np.ndarray[Any, np.dtype[np.float64]]
+    ],
     *,
     n_grid: int,
-) -> ComplexArray:
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the Fourier coefficients of f(V(x)) at the integer vectors (in the order given), from a grid of n_grid points along each axis."""
     coefficients = _get_grid_function(model, n_grid, f)
     return coefficients[tuple(np.mod(vectors, n_grid).T)]
 
 
-def _get_amplitude_spectrum(model: Model, n_max: int) -> tuple[IntArray, FloatArray]:
+def _get_amplitude_spectrum(
+    model: Model, n_max: int
+) -> tuple[np.ndarray[Any, np.dtype[np.int64]], np.ndarray[Any, np.dtype[np.float64]]]:
     """Get the integer vectors of the box [-n_max, n_max]^d and |w_G| / |w| of the equilibrium amplitude w = e^{-V / 2} there."""
     n_grid = 4 * n_max + 4
     vectors = _get_box_vectors(n_max, model.n_dim)
@@ -122,7 +129,7 @@ def _get_amplitude_spectrum(model: Model, n_max: int) -> tuple[IntArray, FloatAr
     return vectors, np.abs(full[tuple(np.mod(vectors, n_grid).T)]) / norm
 
 
-def get_plane_waves(model: Model, tol: float) -> IntArray:
+def get_plane_waves(model: Model, tol: float) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the plane waves of the unit cell which hold the equilibrium amplitude e^{-V / 2} to tol, as integer vectors (n, n_dim), shortest first.
 
     The plane waves are those with |G| up to a radius, the smallest at which
@@ -153,7 +160,9 @@ def get_plane_waves(model: Model, tol: float) -> IntArray:
         n_max *= 2
 
 
-def get_plane_waves_within(model: Model, radius: float) -> IntArray:
+def get_plane_waves_within(
+    model: Model, radius: float
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the plane waves |G| <= radius, as integer vectors, shortest first."""
     vectors = get_vectors_within(model.reciprocal, radius + 1e-12)
     lengths = np.linalg.norm(vectors @ model.reciprocal, axis=-1)

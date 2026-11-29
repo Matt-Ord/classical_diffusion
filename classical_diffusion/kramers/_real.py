@@ -3,7 +3,7 @@
 
 import functools
 import itertools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.sparse
@@ -13,14 +13,13 @@ from classical_diffusion.kramers._model import get_rows
 
 if TYPE_CHECKING:
     from classical_diffusion.kramers._model import (
-        ComplexArray,
-        FloatArray,
-        IntArray,
         Model,
     )
 
 
-def get_hermite_indices(n_dim: int, max_order: int) -> IntArray:
+def get_hermite_indices(
+    n_dim: int, max_order: int
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the multi-indices (n_1, ..., n_d) of total order up to max_order, (n_hermite, n_dim), lowest order first."""
     indices = [
         n
@@ -77,7 +76,9 @@ def get_width(max_order: int, reach: float) -> float:
     return min(_THERMAL_WIDTH, reach / np.sqrt(2 * max_order + 1))
 
 
-def get_real_ladders(max_order: int, width: float) -> tuple[FloatArray, ...]:
+def get_real_ladders(
+    max_order: int, width: float
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], ...]:
     """Get the real matrices P, D and R on the Hermite order of one component, up to max_order, of which the real form of the Kramers operator is built (`build_real_operator`).
 
     p, d/dp and the friction -d^2/dp^2 + p^2 / 4 - 1 / 2 in the Hermite
@@ -99,7 +100,9 @@ def get_real_ladders(max_order: int, width: float) -> tuple[FloatArray, ...]:
 
 
 def _on_indices(
-    matrix: FloatArray, indices: IntArray, j: int
+    matrix: np.ndarray[Any, np.dtype[np.float64]],
+    indices: np.ndarray[Any, np.dtype[np.int64]],
+    j: int,
 ) -> scipy.sparse.csr_array:
     """Lift a matrix on the order of component j to the multi-indices, where every other component is unchanged."""
     lookup = {tuple(int(i) for i in n): k for k, n in enumerate(get_rows(indices))}
@@ -120,7 +123,9 @@ def _on_indices(
 @functools.cache
 def _get_momentum_overlaps(
     max_order: int, width: float
-) -> tuple[FloatArray, FloatArray]:
+) -> tuple[
+    np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]]
+]:
     """Get the components of psi_0 and p psi_0 on the Hermite functions of the width, psi_0^2 the Maxwellian.
 
     The integrals are found by the trapezoid rule on a fine grid, exact to
@@ -143,7 +148,13 @@ def _get_momentum_overlaps(
 
 def get_force_shifts(
     model: Model,
-) -> list[tuple[tuple[int, ...], FloatArray, FloatArray]]:
+) -> list[
+    tuple[
+        tuple[int, ...],
+        np.ndarray[Any, np.dtype[np.float64]],
+        np.ndarray[Any, np.dtype[np.float64]],
+    ]
+]:
     """Get the shift c of each term of grad V, with the real and imaginary parts of its coefficient f = i q_c V_c, q_c = c @ reciprocal, for each j.
 
     In the real form, the force term D_j (i F_j) (`get_real_ladders`) is
@@ -158,7 +169,9 @@ def get_force_shifts(
     return out
 
 
-def get_parity(indices: IntArray, n_waves: int, *, doubled: bool) -> FloatArray:
+def get_parity(
+    indices: np.ndarray[Any, np.dtype[np.int64]], n_waves: int, *, doubled: bool
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the parity J = (-1)^{|n|} of each unknown of the real form, with the plane waves fastest, and (J, J) in the doubled form."""
     parity = np.repeat(
         np.asarray(1.0 - 2.0 * (indices.sum(axis=1) % 2), dtype=np.float64), n_waves
@@ -168,10 +181,10 @@ def get_parity(indices: IntArray, n_waves: int, *, doubled: bool) -> FloatArray:
 
 def build_real_operator(
     model: Model,
-    vectors: IntArray,
-    indices: IntArray,
+    vectors: np.ndarray[Any, np.dtype[np.int64]],
+    indices: np.ndarray[Any, np.dtype[np.int64]],
     width: float,
-    delta_k: FloatArray,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
 ) -> scipy.sparse.csr_array:
     """Get the Kramers operator at K in its real form, on the Hermite multi-indices of the width and the plane waves, as a sparse matrix.
 
@@ -256,11 +269,12 @@ def _to_real(x: np.ndarray, *, even: bool) -> np.ndarray:
 
 
 def get_start(
-    indices: IntArray,
+    indices: np.ndarray[Any, np.dtype[np.int64]],
     width: float,
-    amplitude: FloatArray | ComplexArray,
-    direction: FloatArray | None = None,
-) -> FloatArray:
+    amplitude: np.ndarray[Any, np.dtype[np.float64]]
+    | np.ndarray[Any, np.dtype[np.complex128]],
+    direction: np.ndarray[Any, np.dtype[np.float64]] | None = None,
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get w psi_0(p), or e . p w psi_0(p) for a direction, in the real form (times a phase of i for the velocity, which is odd).
 
     In Hermite functions of the thermal width this is w in the slot n = 0

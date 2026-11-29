@@ -4,7 +4,7 @@
 import functools
 from dataclasses import dataclass, field
 from itertools import starmap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 import jax.numpy as jnp
@@ -27,8 +27,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from classical_diffusion.kramers._model import (
-        FloatArray,
-        IntArray,
         Model,
     )
 
@@ -198,14 +196,18 @@ def _apply(kernel: _Kernel, x: jax.Array) -> jax.Array:
     )
 
 
-def _slabs(points: IntArray, count: int) -> list[tuple[int, int]]:
+def _slabs(
+    points: np.ndarray[Any, np.dtype[np.int64]], count: int
+) -> list[tuple[int, int]]:
     """Cut the range of points[:, 0] into count slabs of about equal height, as (first, end)."""
     low, high = int(points[:, 0].min()), int(points[:, 0].max()) + 1
     cuts = np.unique(np.linspace(low, high, count + 1).round().astype(int))
     return list(zip(cuts[:-1].tolist(), cuts[1:].tolist(), strict=True))
 
 
-def _bounding(points: IntArray, slab: tuple[int, int]) -> tuple[tuple[int, int], ...]:
+def _bounding(
+    points: np.ndarray[Any, np.dtype[np.int64]], slab: tuple[int, int]
+) -> tuple[tuple[int, int], ...]:
     """Get the bounding box, (first, end) per axis, of the points in a slab of the first axis."""
     inside = points[(points[:, 0] >= slab[0]) & (points[:, 0] < slab[1])]
     return tuple(
@@ -214,7 +216,9 @@ def _bounding(points: IntArray, slab: tuple[int, int]) -> tuple[tuple[int, int],
     )
 
 
-def _bands(matrix: FloatArray) -> tuple[tuple[int, ...], tuple[FloatArray, ...]]:
+def _bands(
+    matrix: np.ndarray[Any, np.dtype[np.float64]],
+) -> tuple[tuple[int, ...], tuple[np.ndarray[Any, np.dtype[np.float64]], ...]]:
     """Get the offsets o and coefficients c_o[n] = M[n, n + o] of the nonzero bands of a square matrix."""
     size = matrix.shape[0]
     offsets, coefficients = [], []
@@ -234,7 +238,9 @@ class MatrixFreeOperator:
 
     kernel: _Kernel
 
-    def apply(self, x: FloatArray) -> FloatArray:
+    def apply(
+        self, x: np.ndarray[Any, np.dtype[np.float64]]
+    ) -> np.ndarray[Any, np.dtype[np.float64]]:
         """Apply L to a flat state."""
         with jax.enable_x64(new_val=True):
             return np.asarray(_apply(self.kernel, jnp.asarray(x)))
@@ -242,10 +248,10 @@ class MatrixFreeOperator:
 
 def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
     model: Model,
-    vectors: IntArray,
-    indices: IntArray,
+    vectors: np.ndarray[Any, np.dtype[np.int64]],
+    indices: np.ndarray[Any, np.dtype[np.int64]],
     width: float,
-    delta_k: FloatArray,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
 ) -> MatrixFreeOperator:
     """Build the real form of the Kramers operator at K on the Hermite multi-indices of the width and the plane waves, as a stencil: the operator of `build_real_operator`, from the same parts."""
     n_dim = model.n_dim
@@ -262,7 +268,14 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
     box = hermite_box + plane_wave_box
     waves = vectors - low
 
-    def cut(points: IntArray, count: int) -> tuple[list, IntArray, IntArray, IntArray]:
+    def cut(
+        points: np.ndarray[Any, np.dtype[np.int64]], count: int
+    ) -> tuple[
+        list,
+        np.ndarray[Any, np.dtype[np.int64]],
+        np.ndarray[Any, np.dtype[np.int64]],
+        np.ndarray[Any, np.dtype[np.int64]],
+    ]:
         """Cut points into slabs: each slab's bounding box, and each point's slab, place in its box, and box size."""
         slabs = _slabs(points, count)
         boxes = [_bounding(points, slab) for slab in slabs]
@@ -324,7 +337,7 @@ class _Step:
 
     start: jax.Array
     blocks: tuple[jax.Array, ...]
-    hessenberg: FloatArray
+    hessenberg: np.ndarray[Any, np.dtype[np.float64]]
     norm: float
 
 
@@ -400,7 +413,9 @@ def _arnoldi(operator: MatrixFreeOperator, u: jax.Array, m: int) -> _Step:
     return _Step(start=u, blocks=blocks, hessenberg=h, norm=float(norm))
 
 
-def _padded(coefficients: FloatArray, step: _Step, k: int) -> FloatArray:
+def _padded(
+    coefficients: np.ndarray[Any, np.dtype[np.float64]], step: _Step, k: int
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Pad coefficients to k states and to every row of the blocks, so that one shape compiles whatever the size of H."""
     out = np.zeros((k, len(step.blocks) * BLOCK))
     out[: len(coefficients), : coefficients.shape[1]] = coefficients
@@ -452,7 +467,9 @@ def _gram(blocks: tuple[jax.Array, ...], parity: jax.Array) -> jax.Array:
     return jax.lax.fori_loop(0, -(-size // tile), add, jnp.zeros((count, count)))
 
 
-def _get_forms(step: _Step, coefficients: FloatArray, parity: jax.Array) -> FloatArray:
+def _get_forms(
+    step: _Step, coefficients: np.ndarray[Any, np.dtype[np.float64]], parity: jax.Array
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get s^T J s for each state s = c V, by whichever is cheaper: the states, O(k m n) for k of them, or the J-Gram matrix of the basis, O(m^2 n)."""
     k, rows = coefficients.shape
     if k <= _STATES:
@@ -462,7 +479,7 @@ def _get_forms(step: _Step, coefficients: FloatArray, parity: jax.Array) -> Floa
     return np.einsum("ki,ij,kj->k", coefficients, gram, coefficients)
 
 
-def _augmented(step: _Step, extra: int) -> FloatArray:
+def _augmented(step: _Step, extra: int) -> np.ndarray[Any, np.dtype[np.float64]]:
     """[[H, e_0 0...], [0, shift]]: its exponential holds exp(h H) e_0 and its integrals phi_1, phi_2 (Saad 1992, Sidje 1998)."""
     rows, cols = step.hessenberg.shape
     out = np.zeros((rows + extra, rows + extra))
@@ -476,13 +493,15 @@ def _augmented(step: _Step, extra: int) -> FloatArray:
 
 def _steps(  # ruff:ignore[too-many-arguments]
     operator: MatrixFreeOperator,
-    start: FloatArray,
+    start: np.ndarray[Any, np.dtype[np.float64]],
     t_end: float,
     *,
     tol: float,
     m: int,
     extra: int,
-) -> Iterator[tuple[float, float, _Step, FloatArray, jax.Array]]:
+) -> Iterator[
+    tuple[float, float, _Step, np.ndarray[Any, np.dtype[np.float64]], jax.Array]
+]:
     """Step u(t) = e^{L t} u to t_end, yielding (t, h, the Krylov space of u(t), the augmented H, and u(t + h) with the `extra` integrals over the step) of each step.
 
     Each step builds the Krylov space of m vectors of the state, in which
@@ -535,16 +554,16 @@ def _steps(  # ruff:ignore[too-many-arguments]
 class _Propagation:
     """Measurements at each time, with the number of applications of L they took."""
 
-    values: FloatArray
+    values: np.ndarray[Any, np.dtype[np.float64]]
     n_applications: int
 
 
 @_x64
 def propagate_form(  # ruff:ignore[too-many-arguments]
     operator: MatrixFreeOperator,
-    start: FloatArray,
-    parity: FloatArray,
-    times: FloatArray,
+    start: np.ndarray[Any, np.dtype[np.float64]],
+    parity: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     tol: float,
     m: int = 30,
@@ -585,12 +604,14 @@ def propagate_form(  # ruff:ignore[too-many-arguments]
 @_x64
 def propagate_state(
     operator: MatrixFreeOperator,
-    start: FloatArray,
+    start: np.ndarray[Any, np.dtype[np.float64]],
     duration: float,
     *,
     tol: float,
     m: int = 30,
-) -> tuple[FloatArray, FloatArray, int]:
+) -> tuple[
+    np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]], int
+]:
     """Get e^{L tau} u and int_0^tau e^{L t} u dt, with the number of applications of L."""
     integral = jnp.zeros(start.shape)
     state = jnp.asarray(start)
@@ -682,8 +703,10 @@ def _minres(
 
 @_x64
 def solve_symmetric(
-    operator: MatrixFreeOperator, parity: FloatArray, rhs: FloatArray
-) -> tuple[FloatArray, int]:
+    operator: MatrixFreeOperator,
+    parity: np.ndarray[Any, np.dtype[np.float64]],
+    rhs: np.ndarray[Any, np.dtype[np.float64]],
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], int]:
     """Get x = (-L)^{-1} b, for b orthogonal to the null vectors of L, by MINRES on the symmetric J L, with the applications of L.
 
     L^T = J L J (`build_real_operator`), so J L is real and symmetric

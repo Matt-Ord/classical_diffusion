@@ -2,7 +2,7 @@
 
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.sparse
@@ -61,7 +61,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion._results import Selection
-    from classical_diffusion.kramers._model import ComplexArray, FloatArray, IntArray
     from classical_diffusion.langevin._system import PeriodicSystem
 
 _SHIFT = 1.0
@@ -97,7 +96,7 @@ class _Basis:
 
 
 def _get_initial_basis(
-    model: Model, delta_k: FloatArray, config: KramersConfig
+    model: Model, delta_k: np.ndarray[Any, np.dtype[np.float64]], config: KramersConfig
 ) -> _Basis:
     """Get a first guess of the basis which converges the ISF.
 
@@ -161,12 +160,14 @@ class _Problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)]:
     """
 
     operator: O
-    parity: FloatArray
+    parity: np.ndarray[Any, np.dtype[np.float64]]
     """J of each unknown (`get_parity`)."""
-    indices: IntArray
+    indices: np.ndarray[Any, np.dtype[np.int64]]
     width: float
     """The width of the Hermite functions (`get_width`)."""
-    amplitude: FloatArray | ComplexArray
+    amplitude: (
+        np.ndarray[Any, np.dtype[np.float64]] | np.ndarray[Any, np.dtype[np.complex128]]
+    )
     """w = e^{-V / 2} on the plane waves: real for an even potential, and complex, for the doubled real form, otherwise (`is_even`)."""
 
     @property
@@ -174,7 +175,9 @@ class _Problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)]:
         """<w|w>."""
         return float(np.vdot(self.amplitude, self.amplitude).real)
 
-    def start(self, direction: FloatArray | None = None) -> FloatArray:
+    def start(
+        self, direction: np.ndarray[Any, np.dtype[np.float64]] | None = None
+    ) -> np.ndarray[Any, np.dtype[np.float64]]:
         """Get w psi_0(p), or e . p w psi_0(p) for a direction, in the real form (`get_start`)."""
         return get_start(self.indices, self.width, self.amplitude, direction)
 
@@ -182,8 +185,17 @@ class _Problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)]:
 def _build_problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)](
     model: Model,
     basis: _Basis,
-    delta_k: FloatArray,
-    build: Callable[[Model, IntArray, IntArray, float, FloatArray], O],
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    build: Callable[
+        [
+            Model,
+            np.ndarray[Any, np.dtype[np.int64]],
+            np.ndarray[Any, np.dtype[np.int64]],
+            float,
+            np.ndarray[Any, np.dtype[np.float64]],
+        ],
+        O,
+    ],
 ) -> _Problem[O]:
     """Get the problem of a basis, with its operator built as a sparse matrix or a stencil."""
     vectors = get_plane_waves_within(model, basis.radius)
@@ -251,8 +263,8 @@ def _converge_basis[R](  # ruff:ignore[too-many-arguments]
 @on_cpu
 def _get_modes(
     problem: _Problem[scipy.sparse.csr_array],
-    start: FloatArray,
-    times: FloatArray,
+    start: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
     error: Callable[[ModalSum, ModalSum], float],
     tol: float,
 ) -> ModalSum:
@@ -279,7 +291,10 @@ def _get_modes(
 
 
 def _get_isf_modes(
-    model: Model, delta_k: FloatArray, times: FloatArray, config: KramersConfig
+    model: Model,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
+    config: KramersConfig,
 ) -> ModalSum:
     def change(a: ModalSum, b: ModalSum) -> float:
         return float(np.max(np.abs(a.values(times) - b.values(times)), initial=0.0))
@@ -303,8 +318,11 @@ def _get_isf_modes(
 
 
 def _get_isf(
-    model: Model, delta_k: FloatArray, times: FloatArray, config: KramersConfig
-) -> FloatArray:
+    model: Model,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
+    config: KramersConfig,
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     if not _is_stepped(model):
         return _get_isf_modes(model, delta_k, times, config).values(times).real
 
@@ -313,8 +331,11 @@ def _get_isf(
 
 
 def _converge_stepped(
-    model: Model, delta_k: FloatArray, times: FloatArray, config: KramersConfig
-) -> tuple[_Basis, FloatArray]:
+    model: Model,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
+    config: KramersConfig,
+) -> tuple[_Basis, np.ndarray[Any, np.dtype[np.float64]]]:
     """Get the ISF at the times by time steps (`propagate_form`) in a basis grown until it changes by less than config.tol (`_converge_basis`), with that basis.
 
     The basis is checked on the ISF itself, as in 1D, with no model of the
@@ -322,7 +343,7 @@ def _converge_stepped(
     each direction too.
     """
 
-    def compute(basis: _Basis) -> FloatArray:
+    def compute(basis: _Basis) -> np.ndarray[Any, np.dtype[np.float64]]:
         problem = _build_problem(model, basis, delta_k, build_matrix_free_operator)
         result = propagate_form(
             problem.operator,
@@ -344,7 +365,7 @@ def _converge_stepped(
 
 
 def _get_initial_stepped_basis(
-    model: Model, delta_k: FloatArray, config: KramersConfig
+    model: Model, delta_k: np.ndarray[Any, np.dtype[np.float64]], config: KramersConfig
 ) -> _Basis:
     """Get a first guess of the basis for time steps: the Hermite order of `_get_initial_diffusion_basis`, and the plane waves which hold e^{-V / 2} to config.tol, and |K| more.
 
@@ -384,7 +405,7 @@ def _check_friction(model: Model) -> None:
 def solve_isf(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     config: KramersConfig = DEFAULT_CONFIG,
 ) -> IsfResult:
@@ -501,8 +522,13 @@ def get_slow_modes(
 
 
 def _get_stepped_slow_modes(
-    model: Model, delta_k: FloatArray, selection: Selection, config: KramersConfig
-) -> tuple[ComplexArray, ComplexArray]:
+    model: Model,
+    delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    selection: Selection,
+    config: KramersConfig,
+) -> tuple[
+    np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
+]:
     """Get the slow modes of the ISF by stepping the start past the fast modes, then the Ritz pairs of e^{L / gamma} in the Krylov space of what is left (`get_slow_pairs`).
 
     Each pair converges to a residual |L r - lambda r| of tol gamma |r|. The
@@ -546,8 +572,11 @@ _PANEL_NODES = 16
 
 
 def _get_doubled_mean_square(
-    problem: _Problem[MatrixFreeOperator], v: FloatArray, times: FloatArray, tol: float
-) -> FloatArray:
+    problem: _Problem[MatrixFreeOperator],
+    v: np.ndarray[Any, np.dtype[np.float64]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
+    tol: float,
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get 2 int_0^t (t - s) C(s) ds at the times, with C(t) = v^T e^{L t} v / <w|w> found by `propagate_form`.
 
     The velocity v is odd in the momentum, so C(t) = -v^T J e^{L t} v, which
@@ -590,7 +619,9 @@ _PANEL_LENGTH = 1.0
 """The longest panel of the integral of the velocity autocorrelation, in units of the transit time of the length unit at the thermal velocity."""
 
 
-def _get_diffusion(model: Model, basis: _Basis, direction: FloatArray) -> float:
+def _get_diffusion(
+    model: Model, basis: _Basis, direction: np.ndarray[Any, np.dtype[np.float64]]
+) -> float:
     """D = v^T (-L_0)^{-1} v / <w|w>.
 
     In 1D, by one sparse solve, bordered by the null vectors to fix its
@@ -657,7 +688,7 @@ def get_diffusion_constant(
 @timed
 def solve_rms(
     system: PeriodicSystem,
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     direction: tuple[float, ...] | None = None,
     config: KramersConfig = DEFAULT_CONFIG,
@@ -702,13 +733,16 @@ def solve_rms(
         )
     _check_friction(model)
 
-    def change(a: FloatArray, b: FloatArray) -> float:
+    def change(
+        a: np.ndarray[Any, np.dtype[np.float64]],
+        b: np.ndarray[Any, np.dtype[np.float64]],
+    ) -> float:
         # Relative to the mean square displacement itself, which starts as
         # t^2 and can level off in a well, far below 2 k_B T t / (m gamma)
         scale = np.maximum(np.abs(b), 1e-300)
         return float(np.max(np.abs(a - b)[1:] / scale[1:]))
 
-    def compute(basis: _Basis) -> FloatArray:
+    def compute(basis: _Basis) -> np.ndarray[Any, np.dtype[np.float64]]:
         zero = np.zeros(model.n_dim)
         if _is_stepped(model):
             stepped = _build_problem(model, basis, zero, build_matrix_free_operator)

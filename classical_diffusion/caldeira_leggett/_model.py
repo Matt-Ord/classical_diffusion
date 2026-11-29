@@ -1,6 +1,6 @@
 # cspell: ignore eigvalsh triu
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.optimize
@@ -15,7 +15,6 @@ from classical_diffusion.system import unit_with_trajectory_scale
 
 if TYPE_CHECKING:
     from classical_diffusion._periodic import Terms
-    from classical_diffusion._results import ComplexArray, FloatArray, IntArray
     from classical_diffusion.caldeira_leggett._config import CaldeiraLeggettConfig
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.system import UnitSystem
@@ -39,7 +38,7 @@ class Model:
 
     units: UnitSystem
     """The natural units, in which hbar = m = k_B T = 1."""
-    cell_reciprocal: FloatArray
+    cell_reciprocal: np.ndarray[Any, np.dtype[np.float64]]
     """The primitive reciprocal lattice vectors of the simulation cell, as rows."""
     n_periods: int
     potential: Terms
@@ -47,7 +46,7 @@ class Model:
     friction: float
     couplings: Terms
     """The direction c and weight w of each pair of Lindblad operators e^{+-i q x}, q = c @ cell_reciprocal."""
-    reciprocal_vectors: IntArray
+    reciprocal_vectors: np.ndarray[Any, np.dtype[np.int64]]
     """The reciprocal lattice vectors G of the potential in the plane wave basis, (n_plane_waves, n_dim)."""
     saddle_energy: float
     """The energy at which the classically allowed region first connects a site to its periodic images (`get_saddle_energy`)."""
@@ -67,17 +66,17 @@ class Model:
         return self.n_periods**self.n_dim
 
     @property
-    def reciprocal(self) -> FloatArray:
+    def reciprocal(self) -> np.ndarray[Any, np.dtype[np.float64]]:
         """The primitive reciprocal lattice vectors of the potential, as rows."""
         return self.cell_reciprocal * self.n_periods
 
     @property
-    def kappa(self) -> IntArray:
+    def kappa(self) -> np.ndarray[Any, np.dtype[np.int64]]:
         """The crystal momenta, (n_kappa, n_dim) (`_get_kappa`)."""
         return _get_kappa(self.n_periods, self.n_dim)
 
 
-def _get_kappa(n_periods: int, n_dim: int) -> IntArray:
+def _get_kappa(n_periods: int, n_dim: int) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the crystal momenta of a cell of n_periods along each axis, (n_kappa, n_dim), each in the range closest to zero.
 
     They are in the order of their flat index, the C order of kappa mod n_periods.
@@ -97,7 +96,9 @@ needs 10,411 already in the first guess of the cutoff, which took over
 """
 
 
-def _get_reciprocal_vectors(reciprocal: FloatArray, radius: float) -> IntArray:
+def _get_reciprocal_vectors(
+    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the integer vectors G of every reciprocal lattice vector with |G @ reciprocal| up to radius.
 
     Raises
@@ -116,7 +117,9 @@ def _get_reciprocal_vectors(reciprocal: FloatArray, radius: float) -> IntArray:
     return vectors
 
 
-def get_potential(reciprocal_vectors: IntArray, potential: Terms) -> ComplexArray:
+def get_potential(
+    reciprocal_vectors: np.ndarray[Any, np.dtype[np.int64]], potential: Terms
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the potential in the plane waves, (n_plane_waves, n_plane_waves).
 
     It couples plane waves which differ by a reciprocal lattice vector, so
@@ -129,7 +132,9 @@ def get_potential(reciprocal_vectors: IntArray, potential: Terms) -> ComplexArra
     return coupling
 
 
-def _get_candidate_directions(reciprocal: FloatArray, radius: float) -> IntArray:
+def _get_candidate_directions(
+    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the integer vectors c, up to sign, with |c @ reciprocal| <= radius."""
     grid = get_vectors_within(reciprocal, radius)
     # Keep one of each pair c, -c: the first non-zero component is positive
@@ -137,7 +142,7 @@ def _get_candidate_directions(reciprocal: FloatArray, radius: float) -> IntArray
     return grid[first > 0]
 
 
-def get_couplings(reciprocal: FloatArray) -> Terms:
+def get_couplings(reciprocal: np.ndarray[Any, np.dtype[np.float64]]) -> Terms:
     """Get the direction c and weight w of each pair of Lindblad operators.
 
     The operators e^{+-i q x} of the direction q = c @ reciprocal damp only
@@ -203,7 +208,7 @@ def _get_friction_error(q: float) -> float:
 
 
 def _get_period_count(
-    reciprocal: FloatArray,
+    reciprocal: np.ndarray[Any, np.dtype[np.float64]],
     couplings: Terms,
     friction_tol: float,
 ) -> int:

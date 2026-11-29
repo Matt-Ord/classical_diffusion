@@ -1,6 +1,6 @@
 # cspell: ignore eigh eigvalsh Hamiltonians
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.linalg
@@ -12,9 +12,6 @@ if TYPE_CHECKING:
 
     from classical_diffusion._periodic import IntVector
     from classical_diffusion.caldeira_leggett._model import (
-        ComplexArray,
-        FloatArray,
-        IntArray,
         Model,
     )
 
@@ -28,43 +25,51 @@ class Bands:
     order, so every crystal momentum is handled at once.
     """
 
-    energies: FloatArray
+    energies: np.ndarray[Any, np.dtype[np.float64]]
     """The band energies, (n_kappa, n_bands)."""
-    vectors: ComplexArray
+    vectors: np.ndarray[Any, np.dtype[np.complex128]]
     """The plane wave coefficients of each band, (n_kappa, n_plane_waves, n_bands)."""
 
 
-def _get_kappa_index(model: Model, n: IntArray) -> IntArray:
+def _get_kappa_index(
+    model: Model, n: np.ndarray[Any, np.dtype[np.int64]]
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the flat index of the crystal momentum of each integer vector n."""
     shape = (model.n_periods,) * model.n_dim
     return np.ravel_multi_index(tuple(np.mod(n, model.n_periods).T), shape)
 
 
-def get_shifted_kappa(model: Model, shift: IntVector) -> IntArray:
+def get_shifted_kappa(
+    model: Model, shift: IntVector
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get the flat index of kappa + shift, for each kappa."""
     return _get_kappa_index(model, model.kappa + np.asarray(shift))
 
 
-def _get_wavevectors(model: Model) -> FloatArray:
+def _get_wavevectors(model: Model) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the wavevectors k = kappa + G of every plane wave, (n_kappa, n_plane_waves, n_dim)."""
     return (model.kappa @ model.cell_reciprocal)[
         :, None, :
     ] + model.reciprocal_vectors @ model.reciprocal
 
 
-def _get_hamiltonians(model: Model) -> Iterator[ComplexArray]:
+def _get_hamiltonians(
+    model: Model,
+) -> Iterator[np.ndarray[Any, np.dtype[np.complex128]]]:
     """Get the plane wave Hamiltonian at each crystal momentum in turn, with the potential found once."""
     potential = get_potential(model.reciprocal_vectors, model.potential)
     for k in _get_wavevectors(model):
         yield potential + 0.5 * np.sum(k**2, axis=-1)[:, None] * np.eye(len(k))
 
 
-def get_energies(model: Model) -> FloatArray:
+def get_energies(model: Model) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get every energy of the plane wave Hamiltonian at each crystal momentum, (n_kappa, n_plane_waves)."""
     return np.array([scipy.linalg.eigvalsh(h) for h in _get_hamiltonians(model)])
 
 
-def _get_band_count(model: Model, energies: FloatArray, cutoff: float) -> int:
+def _get_band_count(
+    model: Model, energies: np.ndarray[Any, np.dtype[np.float64]], cutoff: float
+) -> int:
     """Get the number of bands whose lowest energy, over the crystal momenta, is within the cutoff of the higher of the ground state and the saddle energy.
 
     Diffusion is carried by the states near the saddle, which a particle
@@ -77,7 +82,9 @@ def _get_band_count(model: Model, energies: FloatArray, cutoff: float) -> int:
     return max(int(np.count_nonzero(energies < top, axis=-1).max()), 1)
 
 
-def get_bands(model: Model, energies: FloatArray | None = None) -> Bands:
+def get_bands(
+    model: Model, energies: np.ndarray[Any, np.dtype[np.float64]] | None = None
+) -> Bands:
     """Diagonalize the Hamiltonian at each crystal momentum of the cell, and keep the bands within model.cutoff (`_get_band_count`).
 
     The cutoff is chosen from the weight the steady state and each sector
@@ -99,7 +106,9 @@ def get_bands(model: Model, energies: FloatArray | None = None) -> Bands:
     )
 
 
-def get_next_cutoff(model: Model, energies: FloatArray, cutoff: float) -> float:
+def get_next_cutoff(
+    model: Model, energies: np.ndarray[Any, np.dtype[np.float64]], cutoff: float
+) -> float:
     """Get the cutoff raised, if it keeps no more bands than model.cutoff, to just keep one more."""
     n_bands = _get_band_count(model, energies, model.cutoff)
     if (
@@ -111,7 +120,9 @@ def get_next_cutoff(model: Model, energies: FloatArray, cutoff: float) -> float:
     return bottom - max(energies.min(), model.saddle_energy) + 1e-6
 
 
-def get_edge_weight(model: Model, bands: Bands) -> FloatArray:
+def get_edge_weight(
+    model: Model, bands: Bands
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the weight of each band on the outermost plane waves, those within the longest primitive reciprocal lattice vector of the largest |k|, (n_kappa, n_bands).
 
     A band which the plane waves resolve has none there.
@@ -123,7 +134,7 @@ def get_edge_weight(model: Model, bands: Bands) -> FloatArray:
 
 def get_basis_map(
     old: Model, old_bands: Bands, new: Model, new_bands: Bands
-) -> ComplexArray:
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get <new, m|old, n> at each crystal momentum, (n_kappa, n_new, n_old), for plane waves of old which are all in new.
 
     Both models share the cell, so a state X in the old bands is
@@ -134,7 +145,9 @@ def get_basis_map(
     return new_bands.vectors[:, rows, :].conj().swapaxes(-1, -2) @ old_bands.vectors
 
 
-def get_shift_operator(model: Model, bands: Bands, shift: IntVector) -> ComplexArray:
+def get_shift_operator(
+    model: Model, bands: Bands, shift: IntVector
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the band matrix elements of the operator e^{i q x}, for q = shift @ cell_reciprocal.
 
     e^{i q x} maps the plane wave kappa + G to kappa + shift + G, which is the
@@ -152,7 +165,9 @@ def get_shift_operator(model: Model, bands: Bands, shift: IntVector) -> ComplexA
     radius = int(np.abs(vectors).max()) + int(np.abs(shift_g).max())
     box = (2 * radius + 1,) * model.n_dim
 
-    def flat(g: IntArray) -> IntArray:
+    def flat(
+        g: np.ndarray[Any, np.dtype[np.int64]],
+    ) -> np.ndarray[Any, np.dtype[np.int64]]:
         return np.ravel_multi_index(tuple(np.moveaxis(g + radius, -1, 0)), box)
 
     table = np.full(np.prod(box), n_plane_waves)
@@ -167,7 +182,9 @@ def get_shift_operator(model: Model, bands: Bands, shift: IntVector) -> ComplexA
     return shifted.conj().swapaxes(-1, -2) @ bands.vectors
 
 
-def get_velocity(model: Model, bands: Bands, direction: FloatArray) -> ComplexArray:
+def get_velocity(
+    model: Model, bands: Bands, direction: np.ndarray[Any, np.dtype[np.float64]]
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the band matrix elements of the velocity k . direction, (n_kappa, n_bands, n_bands).
 
     Shifting every wavevector by theta adds theta . k + theta^2 / 2 to the

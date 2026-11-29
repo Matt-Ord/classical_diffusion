@@ -1,6 +1,6 @@
 # cspell: ignore Daleckii Krein Davidovic digamma jkab jkac eigh
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 import jax.numpy as jnp
@@ -17,9 +17,6 @@ if TYPE_CHECKING:
 
     from classical_diffusion.caldeira_leggett._bands import Bands
     from classical_diffusion.caldeira_leggett._model import (
-        ComplexArray,
-        FloatArray,
-        IntArray,
         Model,
     )
 
@@ -28,7 +25,9 @@ _DEGENERATE_GAP = 1e-7
 _DERIVATIVE_STEP = 1e-5
 
 
-def _bath_amplitude(omega: FloatArray) -> FloatArray:
+def _bath_amplitude(
+    omega: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the bath amplitude g(omega) = sqrt(omega / (e^omega - 1)) of a transition of energy omega, with g(0) = 1.
 
     This is the spectral function of an Ohmic bath, as in the universal
@@ -39,14 +38,18 @@ def _bath_amplitude(omega: FloatArray) -> FloatArray:
     return np.sqrt(ratio)
 
 
-def _symmetric_spectrum(omega: FloatArray) -> FloatArray:
+def _symmetric_spectrum(
+    omega: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the symmetric part F(omega) = (omega / 2) coth(omega / 2) of the Ohmic bath spectrum, with F(0) = 1."""
     return np.divide(
         omega / 2, np.tanh(omega / 2), out=np.ones_like(omega), where=omega != 0
     )
 
 
-def _symmetric_spectrum_hilbert(omega: FloatArray) -> FloatArray:
+def _symmetric_spectrum_hilbert(
+    omega: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get Sigma(omega) = (omega / 2 pi) Re psi(1 + i omega / 2 pi), the finite part of the Hilbert transform of F.
 
     The Hilbert transform (1 / 2 pi) P int F(x) / (omega - x) dx diverges
@@ -70,7 +73,9 @@ _ASYMPTOTIC = (
 """The coefficients -B_2k / 2k of z^{-2k} in the asymptotic series of psi(z) - ln z + 1 / 2z."""
 
 
-def _real_digamma(y: FloatArray) -> FloatArray:
+def _real_digamma(
+    y: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get Re psi(1 + i y), which is even in y.
 
     By the recurrence, Re psi(1 + i y) = Re psi(z) - sum_{k=1}^N k / (k^2 + y^2)
@@ -92,7 +97,9 @@ def _real_digamma(y: FloatArray) -> FloatArray:
     return psi - recurrence
 
 
-def _lamb_amplitude(omega: FloatArray) -> ComplexArray:
+def _lamb_amplitude(
+    omega: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get A(-omega), where A(nu) = F(nu) / 4i + Sigma(nu) / 2 for the energy nu given to the bath.
 
     With the one-sided bath correlation int_0^inf C(tau) e^{-i nu tau} d tau
@@ -111,9 +118,9 @@ def _lamb_amplitude(omega: FloatArray) -> ComplexArray:
 class _Couplings:
     """The operators sqrt(4 lambda w) e^{i q x} / (2 |q|) of each Lindblad operator, in the basis of the bands."""
 
-    matrices: ComplexArray
+    matrices: np.ndarray[Any, np.dtype[np.complex128]]
     """<kappa + q, m| . |kappa, n>, (n_ops, n_kappa, n_bands, n_bands)."""
-    targets: IntArray
+    targets: np.ndarray[Any, np.dtype[np.int64]]
     """The index of kappa + q, (n_ops, n_kappa)."""
 
 
@@ -121,19 +128,23 @@ class _Couplings:
 class Operators:
     """The Lindblad operators and effective Hamiltonian, in the basis of the bands."""
 
-    jumps: ComplexArray
+    jumps: np.ndarray[Any, np.dtype[np.complex128]]
     """<kappa + q, m| L_q |kappa, n>, (n_ops, n_kappa, n_bands, n_bands)."""
-    targets: IntArray
+    targets: np.ndarray[Any, np.dtype[np.int64]]
     """The index of kappa + q, (n_ops, n_kappa)."""
-    hamiltonian: ComplexArray
+    hamiltonian: np.ndarray[Any, np.dtype[np.complex128]]
     """H - i/2 sum_j L_j^dagger L_j at each kappa, (n_kappa, n_bands, n_bands)."""
 
 
-def _dagger(x: ComplexArray) -> ComplexArray:
+def _dagger(
+    x: np.ndarray[Any, np.dtype[np.complex128]],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     return x.conj().swapaxes(-1, -2)
 
 
-def _diagonal(energies: FloatArray) -> FloatArray:
+def _diagonal(
+    energies: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     return energies[..., None] * np.eye(energies.shape[-1])
 
 
@@ -150,7 +161,9 @@ def get_couplings(model: Model, bands: Bands) -> _Couplings:
     return _Couplings(matrices=np.array(matrices), targets=np.array(targets))
 
 
-def get_operators(energies: FloatArray, couplings: _Couplings) -> Operators:
+def get_operators(
+    energies: np.ndarray[Any, np.dtype[np.float64]], couplings: _Couplings
+) -> Operators:
     """Build the Lindblad operators and effective Hamiltonian of bands of the given energies.
 
     The periodic Caldeira-Leggett operators couple to e^{+-i q x} in place of
@@ -176,16 +189,18 @@ def get_operators(energies: FloatArray, couplings: _Couplings) -> Operators:
     )
 
 
-def _get_omega(energies: FloatArray, couplings: _Couplings) -> FloatArray:
+def _get_omega(
+    energies: np.ndarray[Any, np.dtype[np.float64]], couplings: _Couplings
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get E_b - E_a for each coupling, b at its target and a at its source."""
     return energies[couplings.targets][..., :, None] - energies[:, None, :]
 
 
 def _build_operators(
-    energies: FloatArray,
+    energies: np.ndarray[Any, np.dtype[np.float64]],
     couplings: _Couplings,
-    bath: FloatArray,
-    lamb_amplitude: ComplexArray,
+    bath: np.ndarray[Any, np.dtype[np.float64]],
+    lamb_amplitude: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> Operators:
     """Get the operators from the bath and Lamb amplitudes of each coupling (`get_operators`)."""
     coupling = couplings.matrices
@@ -198,7 +213,10 @@ def _build_operators(
 
 
 def get_offset_operators(
-    model: Model, bands: Bands, couplings: _Couplings, offset: FloatArray
+    model: Model,
+    bands: Bands,
+    couplings: _Couplings,
+    offset: np.ndarray[Any, np.dtype[np.float64]],
 ) -> Operators:
     """Get the operators e^{-i theta x} O e^{i theta x}, in the basis of the bands.
 
@@ -233,12 +251,16 @@ def get_offset_operators(
 
 
 def _get_perturbed_function(
-    function: Callable[[FloatArray], FloatArray | ComplexArray],
-    f: FloatArray | ComplexArray,
+    function: Callable[
+        [np.ndarray[Any, np.dtype[np.float64]]],
+        np.ndarray[Any, np.dtype[np.float64]]
+        | np.ndarray[Any, np.dtype[np.complex128]],
+    ],
+    f: np.ndarray[Any, np.dtype[np.float64]] | np.ndarray[Any, np.dtype[np.complex128]],
     couplings: _Couplings,
-    energies: FloatArray,
-    velocity: ComplexArray,
-) -> ComplexArray:
+    energies: np.ndarray[Any, np.dtype[np.float64]],
+    velocity: np.ndarray[Any, np.dtype[np.complex128]],
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the derivative of B o f(E_b - E_a) when H gains theta v at each crystal momentum, in the basis at theta = 0.
 
     Here (B o f)_ba = B_ba f(E_b - E_a) in the eigenbasis of H, with b at the
@@ -261,7 +283,13 @@ def _get_perturbed_function(
         2 * _DERIVATIVE_STEP
     )
 
-    def split(v: ComplexArray, gap: FloatArray) -> tuple[ComplexArray, ComplexArray]:
+    def split(
+        v: np.ndarray[Any, np.dtype[np.complex128]],
+        gap: np.ndarray[Any, np.dtype[np.float64]],
+    ) -> tuple[
+        np.ndarray[Any, np.dtype[np.complex128]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]:
         degenerate = np.abs(gap) < _DEGENERATE_GAP
         return (
             np.where(degenerate, 0, v / np.where(degenerate, 1, gap)),
@@ -282,9 +310,9 @@ def _get_perturbed_function(
 
 
 def get_twist_derivative(
-    energies: FloatArray,
+    energies: np.ndarray[Any, np.dtype[np.float64]],
     couplings: _Couplings,
-    velocity: ComplexArray,
+    velocity: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> tuple[Operators, Operators]:
     """Get the operators (`get_operators`) and their derivative with the offset of the grid along a direction, of velocity v.
 
@@ -339,7 +367,9 @@ class Liouvillian:
 
 
 def get_liouvillian(
-    ket: Operators, bra: Operators, shifted_kappa: IntArray | None = None
+    ket: Operators,
+    bra: Operators,
+    shifted_kappa: np.ndarray[Any, np.dtype[np.int64]] | None = None,
 ) -> Liouvillian:
     """Get the Liouvillian of the sector whose ket is at shifted_kappa, the index of kappa + s, by default kappa."""
     index = np.arange(len(bra.hamiltonian)) if shifted_kappa is None else shifted_kappa

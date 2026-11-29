@@ -1,7 +1,7 @@
 # cspell: ignore jkab jkac
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 import jax.numpy as jnp
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
         CaldeiraLeggettConfig,
         EvolutionConfig,
     )
-    from classical_diffusion.caldeira_leggett._model import ComplexArray, FloatArray
     from classical_diffusion.system import UnitSystem
 
 
@@ -42,10 +41,10 @@ def get_eigen(operators: Operators) -> EigenLiouvillian:
 def get_steady_state(
     operators: Operators,
     eigen: EigenLiouvillian,
-    energies: FloatArray,
+    energies: np.ndarray[Any, np.dtype[np.float64]],
     config: CaldeiraLeggettConfig,
-    initial: ComplexArray | None = None,
-) -> ComplexArray:
+    initial: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
     """Get the steady state in the basis of the bands, by a preconditioned linear solve for its difference from a Gibbs state.
 
     L is singular (eigen is L in its eigenvectors, `get_eigen`), but -L rho_gibbs is in its range. The null component of the
@@ -78,7 +77,9 @@ class _Twist:
 
 
 def _get_twist(
-    operators: Operators, derivative: Operators, steady_state: ComplexArray
+    operators: Operators,
+    derivative: Operators,
+    steady_state: np.ndarray[Any, np.dtype[np.complex128]],
 ) -> _Twist:
     """Expand the Liouvillian of a bra offset by theta along a direction to second order in theta.
 
@@ -126,7 +127,7 @@ def _get_response(
     source: jax.Array,
     steady_state: jax.Array,
     config: CaldeiraLeggettConfig,
-    initial: ComplexArray | None = None,
+    initial: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
 ) -> jax.Array:
     """Solve L_0 X = source (eigen is L_0), for a source with no trace, with no component along the steady state (X has no trace), from an initial guess."""
     response = solve(eigen, source, config, initial)
@@ -137,11 +138,11 @@ def get_diffusion_coefficient(  # ruff:ignore[too-many-arguments]
     operators: Operators,
     eigen: EigenLiouvillian,
     derivative: Operators,
-    steady_state: ComplexArray,
+    steady_state: np.ndarray[Any, np.dtype[np.complex128]],
     *,
     config: CaldeiraLeggettConfig,
-    initial_response: ComplexArray | None = None,
-) -> tuple[float, ComplexArray]:
+    initial_response: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
+) -> tuple[float, np.ndarray[Any, np.dtype[np.complex128]]]:
     """Get the diffusion coefficient D along a direction, from the curvature of the dephasing rate at dK = 0, with the solve for the response started from initial_response if given.
 
     The slowest eigenvalue of L(theta) (`_get_twist`) is -D theta^2 +
@@ -187,14 +188,14 @@ def get_rms(  # ruff:ignore[too-many-arguments]
     operators: Operators,
     eigen: EigenLiouvillian,
     derivative: Operators,
-    steady_state: ComplexArray,
-    times: FloatArray,
+    steady_state: np.ndarray[Any, np.dtype[np.complex128]],
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     direction: tuple[float, ...],
     units: UnitSystem,
     config: CaldeiraLeggettConfig,
     evolution_config: EvolutionConfig,
-    response: ComplexArray | None = None,
+    response: np.ndarray[Any, np.dtype[np.complex128]] | None = None,
 ) -> RmsResult:
     """Get the mean square displacement <(x(t) - x(0))^2> along a direction, at the times from zero.
 

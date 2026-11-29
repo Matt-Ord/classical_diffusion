@@ -4,7 +4,7 @@ import itertools
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax.numpy as jnp
 import numpy as np
@@ -67,10 +67,6 @@ from classical_diffusion.util import cached, timed
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from classical_diffusion.caldeira_leggett._model import (
-        ComplexArray,
-        FloatArray,
-    )
     from classical_diffusion.langevin._system import PeriodicSystem
 
 
@@ -85,11 +81,11 @@ class SteadyState:
 
     model: Model
     bands: Bands
-    density: ComplexArray
+    density: np.ndarray[Any, np.dtype[np.complex128]]
     """The density matrix in the basis of the bands, (n_kappa, n_bands, n_bands)."""
     diffusion: float
     """D along the first axis (`get_diffusion_coefficient`), in the natural units."""
-    response: ComplexArray
+    response: np.ndarray[Any, np.dtype[np.complex128]]
     """The response X_1 = L_0^+ L_1 rho_ss from which D is found, which the mean square displacement also needs."""
     error: float
     """The error of D from the basis, relative to D, measured by the change of D in larger bases (`_get_basis`)."""
@@ -151,7 +147,9 @@ D changed by under 2.5e-5 per raise from 45 k_B T above the saddle.
 _MAX_TRIES = 20
 
 
-def _get_edge(model: Model, bands: Bands, density: ComplexArray) -> tuple[float, float]:
+def _get_edge(
+    model: Model, bands: Bands, density: np.ndarray[Any, np.dtype[np.complex128]]
+) -> tuple[float, float]:
     """Get the populations at the edge of the bands and of the plane waves.
 
     D is a small difference of terms of order D_free = k_B T / m gamma, each
@@ -165,7 +163,11 @@ def _get_edge(model: Model, bands: Bands, density: ComplexArray) -> tuple[float,
     return top, abs(float(np.sum(population * get_edge_weight(model, bands))))
 
 
-def _get_growth(energies: FloatArray, population: FloatArray, factor: float) -> float:
+def _get_growth(
+    energies: np.ndarray[Any, np.dtype[np.float64]],
+    population: np.ndarray[Any, np.dtype[np.float64]],
+    factor: float,
+) -> float:
     """Get how far to raise the cutoff (k_B T) to lower the population of the highest band by a factor.
 
     The population falls about exponentially with the energy of the band,
@@ -184,7 +186,13 @@ def _get_growth(energies: FloatArray, population: FloatArray, factor: float) -> 
 
 def _project_last(
     tries: list[tuple[SteadyState, float]], model: Model, bands: Bands
-) -> Callable[[ComplexArray], ComplexArray] | None:
+) -> (
+    Callable[
+        [np.ndarray[Any, np.dtype[np.complex128]]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]
+    | None
+):
     """Get the projection X -> W X W^dagger of states in the bands of the last try onto these bands (`get_basis_map`), or None if there is no last try or its plane waves are not all in this model's.
 
     Each try's steady state and response are the initial guesses of the
@@ -351,13 +359,13 @@ class _Sector:
     model: Model
     eigen: EigenLiouvillian
     """L, in its eigenvectors (`get_eigen_liouvillian`)."""
-    initial: ComplexArray
+    initial: np.ndarray[Any, np.dtype[np.complex128]]
     """X_0."""
-    observable: ComplexArray
+    observable: np.ndarray[Any, np.dtype[np.complex128]]
     """O."""
-    delta_k: FloatArray
+    delta_k: np.ndarray[Any, np.dtype[np.float64]]
     """dK, in the natural units."""
-    steady_state: ComplexArray | None
+    steady_state: np.ndarray[Any, np.dtype[np.complex128]] | None
     """The steady state in the bands of the sector, if dK is on the reciprocal lattice: the sector is then that of dK = 0, whose Liouvillian preserves the trace."""
 
 
@@ -518,7 +526,7 @@ def _warn_friction(system: PeriodicSystem) -> None:
 def solve_isf(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
     evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
@@ -752,7 +760,7 @@ def _get_derivative(
     model: Model,
     bands: Bands,
     direction: tuple[float, ...] | None,
-) -> tuple[Operators, Operators, FloatArray]:
+) -> tuple[Operators, Operators, np.ndarray[Any, np.dtype[np.float64]]]:
     """Get the operators, their twist derivative along the direction (by default the first axis), and its unit vector."""
     unit = get_unit_direction(model.n_dim, direction)
     operators, derivative = get_twist_derivative(
@@ -764,7 +772,7 @@ def _get_derivative(
 @timed
 def solve_rms(
     system: PeriodicSystem,
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     direction: tuple[float, ...] | None = None,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,

@@ -6,13 +6,12 @@ take the length unit as an argument.
 
 # cspell: ignore ndimage
 import itertools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.ndimage
 
 if TYPE_CHECKING:
-    from classical_diffusion._results import FloatArray, IntArray
     from classical_diffusion.langevin._system import PeriodicSystem
 
 type IntVector = tuple[int, ...]
@@ -20,7 +19,9 @@ type Terms = tuple[tuple[IntVector, complex], ...]
 """Integer vectors, each with a weight: the Fourier components of a potential (complex, with V_{-G} = V_G^*), or the directions of the couplings (real)."""
 
 
-def get_reciprocal(system: PeriodicSystem, length: float) -> FloatArray:
+def get_reciprocal(
+    system: PeriodicSystem, length: float
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get the primitive reciprocal lattice vectors as rows, in units of 1 / length: a_i . g_j = 2 pi delta_ij."""
     return 2 * np.pi * np.linalg.inv(system.lattice_vectors).T * length
 
@@ -47,7 +48,9 @@ def get_potential_terms(system: PeriodicSystem) -> Terms:
     return tuple(terms)
 
 
-def get_potential_on_grid(potential: Terms, n_dim: int, n_grid: int) -> FloatArray:
+def get_potential_on_grid(
+    potential: Terms, n_dim: int, n_grid: int
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get V(u) = sum_G V_G e^{2 pi i G . u} on a grid of n_grid points along each fractional coordinate u of one unit cell."""
     u = np.stack(
         np.meshgrid(*[np.arange(n_grid) / n_grid] * n_dim, indexing="ij"), axis=-1
@@ -58,7 +61,9 @@ def get_potential_on_grid(potential: Terms, n_dim: int, n_grid: int) -> FloatArr
     return out.real
 
 
-def get_vectors_within(reciprocal: FloatArray, radius: float) -> IntArray:
+def get_vectors_within(
+    reciprocal: np.ndarray[Any, np.dtype[np.float64]], radius: float
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Get every integer vector c with |c @ reciprocal| up to radius, (n, n_dim), in no particular order."""
     n_dim = reciprocal.shape[0]
     # |c @ reciprocal| >= s_min |c|, where s_min is the smallest singular value

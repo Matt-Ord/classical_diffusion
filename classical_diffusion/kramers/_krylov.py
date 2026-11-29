@@ -11,7 +11,7 @@ relative to themselves, on the host (milliseconds per result).
 
 import functools
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 import jax.numpy as jnp
@@ -26,7 +26,6 @@ from classical_diffusion.kramers._lu import SparseFactor
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from classical_diffusion._results import ComplexArray
 
 _AGREEMENTS = 2
 """The successive blocks over which a modal sum must agree: a slow mode of small weight can leave one block unchanged before the method finds it."""
@@ -225,7 +224,12 @@ class _DeviceArnoldi:
             m = self.steps
             self._host = np.array(np.asarray(self.records)[:m, : m + 2])
 
-    def poles(self, _: np.ndarray) -> tuple[ComplexArray, ComplexArray]:
+    def poles(
+        self, _: np.ndarray
+    ) -> tuple[
+        np.ndarray[Any, np.dtype[np.complex128]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]:
         """Get the eigenvalues mu_j of H and the residues r_j, with <measurement, f(A) v_0> = sum_j r_j f(mu_j) for f a polynomial of degree below m."""
         m = self.steps
         mu, vectors = scipy.linalg.eig(self._host[:m, 1 : m + 1].T)
@@ -292,7 +296,12 @@ class _GolubKahan:
                 return
             self.images.append(p / alpha)
 
-    def poles(self, measurement: np.ndarray) -> tuple[ComplexArray, ComplexArray]:
+    def poles(
+        self, measurement: np.ndarray
+    ) -> tuple[
+        np.ndarray[Any, np.dtype[np.complex128]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]:
         """Get the eigenvalues sigma_j^2 of B^dag B and the residues r_j, with <measurement, f(A^dag A) v_0> = sum_j r_j f(sigma_j^2) for f a polynomial of degree below m."""
         m = self.steps
         bidiagonal = np.diag(self.diagonal[:m]) + np.diag(self.upper[: m - 1], 1)
@@ -310,7 +319,10 @@ class KrylovProblem:
     """The factor of A^{-1}, whose Krylov space is built on the device (`_DeviceArnoldi`), or G and G^dag, where A = G^dag G: then the modes are found by Golub-Kahan bidiagonalization of G on the host (`_GolubKahan`)."""
     parity: np.ndarray | None
     """J, or None for J = 1."""
-    rates_of: Callable[[ComplexArray], ComplexArray]
+    rates_of: Callable[
+        [np.ndarray[Any, np.dtype[np.complex128]]],
+        np.ndarray[Any, np.dtype[np.complex128]],
+    ]
     """The rate of each eigenvalue mu of A: -mu for A = -L, shift - 1 / mu for A = (shift - L)^-1."""
     span: float
     """The longest time of the correlation, over which a pole may grow by the tolerance (`ModalSum.of`)."""
@@ -398,7 +410,9 @@ def get_slow_pairs(  # ruff:ignore[too-many-arguments]
     rate: float,
     count: int,
     residual: float,
-) -> tuple[ComplexArray, ComplexArray]:
+) -> tuple[
+    np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
+]:
     """Get the eigenvalues and vectors (lambda, r) of A that start holds with Re lambda > -rate, and at least the count slowest, as Ritz pairs of E = e^{A tau} (`propagate`).
 
     E maps the slow modes near 1 and the fast ones near 0, so its Arnoldi

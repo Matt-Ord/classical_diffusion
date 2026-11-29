@@ -2,7 +2,7 @@
 """The overdamped limit of the Langevin equation, the Smoluchowski equation, solved by Golub-Kahan bidiagonalization of A_+, with -L = D_0 A_+^dag A_+ its symmetrised generator."""
 
 import dataclasses
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.sparse
@@ -38,14 +38,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from classical_diffusion._modal import ModalSum
-    from classical_diffusion.kramers._model import ComplexArray, FloatArray, IntArray
     from classical_diffusion.langevin._system import PeriodicSystem
 
 
 class _Generator:
     """-L = D_0 A_+^dag A_+ at K, with A_+ on the plane waves as one sparse operator (its components stacked), and the equilibrium amplitude w."""
 
-    def __init__(self, model: Model, vectors: IntArray, delta_k: FloatArray) -> None:
+    def __init__(
+        self,
+        model: Model,
+        vectors: np.ndarray[Any, np.dtype[np.int64]],
+        delta_k: np.ndarray[Any, np.dtype[np.float64]],
+    ) -> None:
         dense = get_gradient_operator(model, vectors, delta_k)
         self.gradient = scipy.sparse.csr_array(dense.reshape(-1, len(vectors)))
         self.adjoint = self.gradient.conj().T.tocsr()
@@ -57,8 +61,8 @@ class _Generator:
 
     def get_modes(
         self,
-        start: ComplexArray,
-        times: FloatArray,
+        start: np.ndarray[Any, np.dtype[np.complex128]],
+        times: np.ndarray[Any, np.dtype[np.float64]],
         *,
         error: Callable[[ModalSum, ModalSum], float],
         tol: float,
@@ -73,7 +77,9 @@ class _Generator:
         """
         w = self.amplitude / np.sqrt(self.norm)
 
-        def project(v: ComplexArray) -> ComplexArray:
+        def project(
+            v: np.ndarray[Any, np.dtype[np.complex128]],
+        ) -> np.ndarray[Any, np.dtype[np.complex128]]:
             return v - w * np.vdot(w, v) if deflate else v
 
         modal = get_modal_sum(
@@ -93,7 +99,9 @@ class _Generator:
         )
         return dataclasses.replace(modal, residues=modal.residues / self.norm)
 
-    def force_amplitude(self, direction: FloatArray) -> ComplexArray:
+    def force_amplitude(
+        self, direction: np.ndarray[Any, np.dtype[np.float64]]
+    ) -> np.ndarray[Any, np.dtype[np.complex128]]:
         """(e . grad V) w = -2 e . grad w, in the plane waves."""
         k = self.vectors @ self.model.reciprocal @ direction
         return -2j * k * self.amplitude
@@ -101,7 +109,7 @@ class _Generator:
 
 def scaled_delta_k(
     system: PeriodicSystem, model: Model, delta_k: tuple[float, ...]
-) -> FloatArray:
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get dK in the natural units of the model."""
     return np.asarray(delta_k, dtype=float) / system.units.length_into(1.0, model.units)
 
@@ -150,7 +158,7 @@ _GROW = 1.3
 def _converge_radius[R](
     model: Model,
     config: KramersConfig,
-    compute: Callable[[IntArray], R],
+    compute: Callable[[np.ndarray[Any, np.dtype[np.int64]]], R],
     change: Callable[[R, R], float],
 ) -> R:
     """Grow the radius of the plane waves by 1.3, from those which hold e^{-V / 2} to config.amplitude_tol, until the result changes by less than config.tol / 3, and get the result in the larger.
@@ -184,14 +192,14 @@ def _converge_radius[R](
 def _get_isf_modes(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     config: KramersConfig,
 ) -> ModalSum:
     """Get the ISF as a modal sum, converged until it changes by less than config.tol / 10 at the times, in plane waves which change it by less than config.tol / 3 (`_converge_radius`)."""
     model = build_model(system)
     scaled = scaled_delta_k(system, model, delta_k)
 
-    def compute(vectors: IntArray) -> ModalSum:
+    def compute(vectors: np.ndarray[Any, np.dtype[np.int64]]) -> ModalSum:
         generator = _Generator(model, vectors, scaled)
         return generator.get_modes(
             generator.amplitude,
@@ -215,7 +223,7 @@ def _get_isf_modes(
 def solve_isf_overdamped(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     config: KramersConfig = DEFAULT_CONFIG,
 ) -> IsfResult:
@@ -354,7 +362,7 @@ _LSQR_TOL = 1e-10
 
 
 def _get_diffusion_ratio(
-    model: Model, unit: FloatArray, config: KramersConfig
+    model: Model, unit: np.ndarray[Any, np.dtype[np.float64]], config: KramersConfig
 ) -> float:
     """Get D / D_0 = min_u |e w - A u|^2 / <w|w>, with A = grad + grad V / 2 at K = 0, growing the plane waves until it converges.
 
@@ -374,7 +382,7 @@ def _get_diffusion_ratio(
         If D does not converge in the plane waves.
     """  # ruff:ignore[docstring-extraneous-exception]
 
-    def compute(vectors: IntArray) -> float:
+    def compute(vectors: np.ndarray[Any, np.dtype[np.int64]]) -> float:
         gradient = get_gradient_operator(model, vectors, np.zeros(model.n_dim))
         w = get_amplitude(model, vectors, get_grid_size(vectors))
         # e w, on the rows of the gradient: the inputs come first in its
@@ -401,8 +409,11 @@ def _get_diffusion_ratio(
 
 
 def _mean_square(
-    modes: ModalSum, d0: float, diffusion: float, times: FloatArray
-) -> FloatArray:
+    modes: ModalSum,
+    d0: float,
+    diffusion: float,
+    times: np.ndarray[Any, np.dtype[np.float64]],
+) -> np.ndarray[Any, np.dtype[np.float64]]:
     """2 D t + 2 D_0^2 sum_j w_j (1 - e^{-l_j t}) / l_j^2, for the modes of the force correlation, w_j e^{-l_j t}.
 
     This is 2 D_0 t - 2 D_0^2 sum_j w_j [t / l_j - (1 - e^{-l_j t}) / l_j^2]
@@ -421,7 +432,7 @@ def _mean_square(
 @timed
 def solve_rms_overdamped(
     system: PeriodicSystem,
-    times: FloatArray,
+    times: np.ndarray[Any, np.dtype[np.float64]],
     *,
     direction: tuple[float, ...] | None = None,
     config: KramersConfig = DEFAULT_CONFIG,
@@ -466,10 +477,15 @@ def solve_rms_overdamped(
         mean_square = 2 * diffusion * natural
     else:
 
-        def relative(a: FloatArray, b: FloatArray) -> float:
+        def relative(
+            a: np.ndarray[Any, np.dtype[np.float64]],
+            b: np.ndarray[Any, np.dtype[np.float64]],
+        ) -> float:
             return float(np.max(np.abs(a - b)[1:] / np.abs(b[1:])))
 
-        def compute(vectors: IntArray) -> FloatArray:
+        def compute(
+            vectors: np.ndarray[Any, np.dtype[np.int64]],
+        ) -> np.ndarray[Any, np.dtype[np.float64]]:
             generator = _Generator(model, vectors, np.zeros(model.n_dim))
             force = generator.force_amplitude(unit)
             w = generator.amplitude / np.sqrt(generator.norm)
