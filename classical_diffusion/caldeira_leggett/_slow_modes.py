@@ -23,7 +23,6 @@ from classical_diffusion.caldeira_leggett._linear import (
 )
 
 if TYPE_CHECKING:
-    from classical_diffusion._results import ModeSelection
     from classical_diffusion.caldeira_leggett._config import EvolutionConfig
 
 
@@ -486,7 +485,7 @@ def find_slow_modes(
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
-    selection: ModeSelection,
+    n_modes: int,
     *,
     config: EvolutionConfig,
 ) -> tuple[list[_Mode], dict[str, int]]:
@@ -498,7 +497,7 @@ def find_slow_modes(
     2D costs 380-780 applications of L, where a shift-invert Arnoldi method
     needs 5,000-12,000.
     """
-    search = _search(eigen, start, measurement, selection, config=config)
+    search = _search(eigen, start, measurement, n_modes, config=config)
     # The coefficients to well below the error allowed in an evolution
     return search.modes(0.1 * config.stop), {
         "modes": search.total,
@@ -510,7 +509,7 @@ def _search(
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
-    selection: ModeSelection,
+    n_modes: int,
     *,
     config: EvolutionConfig,
 ) -> _Search:
@@ -524,7 +523,7 @@ def _search(
     equation stays well conditioned as theta converges. A mode is locked once
     |r| <= config.mode_rtol |theta|, or round off, into a partial Schur form,
     and the search continues outside it. Modes the measurement does not see
-    are skipped, and the selection decides when to stop.
+    are skipped, until n_modes are locked.
 
     Raises
     ------
@@ -532,30 +531,18 @@ def _search(
         If a mode does not converge in max_outer iterations, or its search
         stagnates.
     """
-    # The relative residual of a Ritz pair below which a selection is decided on it, as its value and weight are then close.
-    rough = 0.1
-    max_modes = 50
     # The largest number of iterations to find one mode.
     max_outer = 60
     search = _Search(eigen=eigen, start=start, measurement=measurement)
     floor = 1e3 * np.finfo(float).eps * float(jnp.abs(eigen.rates).max())
-    by_rate = bool(np.isfinite(selection.rate))
-    target = max_modes if by_rate else selection.count
     search.expand(start)
     iterations = 0
     # The search space is empty once X_0 is in the span of the modes locked
-    while len(search.locked) < target and search.size:
+    while len(search.locked) < n_modes and search.size:
         ritz = search.ritz()
         j = ritz.order[0]
         theta = complex(ritz.values[j])
         u, r, norm = search.pair(ritz, j)
-        if (
-            by_rate
-            and len(search.locked) >= selection.count
-            and norm <= rough * abs(theta)
-            and theta.real < -selection.rate
-        ):
-            break
         if norm <= max(config.mode_rtol * abs(theta), floor):
             search.lock(u, ritz)
             iterations = 0

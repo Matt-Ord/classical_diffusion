@@ -12,8 +12,8 @@ from classical_diffusion._periodic import get_saddle_energy
 from classical_diffusion._results import (
     RmsResult,
     SlowModes,
+    check_mode_count,
     fold_times,
-    get_mode_selection,
     get_unit_vector_along_direction,
     select_modes,
 )
@@ -58,7 +58,6 @@ from classical_diffusion.util import timed
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from classical_diffusion._results import ModeSelection
     from classical_diffusion.langevin._system import PeriodicSystem
     from classical_diffusion.simulation import TimeSpan
 
@@ -464,7 +463,7 @@ def solve_isf(
 def get_slow_modes(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    n_modes: int | None = None,
+    n_modes: int = 1,
     *,
     config: KramersConfig = DEFAULT_CONFIG,
 ) -> SlowModes:
@@ -484,8 +483,7 @@ def get_slow_modes(
     delta_k
         The scattering wavevector, in the units of the system.
     n_modes
-        The number of modes, by default every mode slower than a quarter of
-        the friction, and at least one.
+        The number of modes, slowest first: by default the slowest.
     config
         The convergence, see `KramersConfig`.
 
@@ -496,12 +494,12 @@ def get_slow_modes(
     """  # ruff:ignore[docstring-extraneous-exception]
     model = build_model(system)
     _check_friction(model)
-    selection = get_mode_selection(n_modes, model.friction)
+    check_mode_count(n_modes)
     scaled = scaled_delta_k(system, model, delta_k)
     window = 20 / model.friction
     if _is_stepped(model):
         modes = ModalSum.of(
-            *_get_stepped_slow_modes(model, scaled, selection, config),
+            *_get_stepped_slow_modes(model, scaled, n_modes, config),
             window,
             config.tol,
         )
@@ -516,7 +514,7 @@ def get_slow_modes(
     # A Ritz value of a mode the start barely holds can land anywhere, with
     # no weight
     seen = np.abs(weights) > WEIGHT_FLOOR
-    rates, weights = select_modes(rates[seen], weights[seen], selection)
+    rates, weights = select_modes(rates[seen], weights[seen], n_modes)
     natural = model.units.time_into(1.0, system.units)
     return SlowModes(
         system=system,
@@ -529,17 +527,15 @@ def get_slow_modes(
 def _get_stepped_slow_modes(
     model: Model,
     delta_k: np.ndarray[Any, np.dtype[np.float64]],
-    selection: ModeSelection,
+    n_modes: int,
     config: KramersConfig,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
 ]:
     """Get the slow modes of the ISF by stepping the start past the fast modes, then the Ritz pairs of e^{L / gamma} in the Krylov space of what is left (`get_slow_pairs`).
 
-    Each pair converges to a residual |L r - lambda r| of tol gamma |r|. The
-    pairs are converged up to twice the rate of the selection, so that a
-    mode just slower than it is not missed while its Ritz value is still
-    below it.
+    Each of the n_modes slowest pairs converges to a residual
+    |L r - lambda r| of tol gamma |r|.
 
     Raises
     ------
@@ -561,9 +557,7 @@ def _get_stepped_slow_modes(
             0
         ],
         state,
-        duration=duration,
-        rate=max(2 * selection.rate, 0.0),
-        count=selection.count,
+        count=n_modes,
         residual=config.tol * model.friction,
     )
     parity = problem.parity

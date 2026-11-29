@@ -44,15 +44,7 @@ class SlowModes:
     """a_j."""
 
 
-@dataclass(frozen=True, kw_only=True)
-class ModeSelection:
-    """At least count modes, slowest first, and every mode with Re lambda > -rate."""
-
-    count: int
-    rate: float
-
-
-def check_mode_count(n_modes: int | None) -> None:
+def check_mode_count(n_modes: int) -> None:
     """Check the number of slow modes asked for.
 
     Raises
@@ -60,41 +52,21 @@ def check_mode_count(n_modes: int | None) -> None:
     ValueError
         If n_modes is negative.
     """
-    if n_modes is not None and n_modes < 0:
+    if n_modes < 0:
         msg = f"n_modes must not be negative, got {n_modes}"
         raise ValueError(msg)
-
-
-def get_mode_selection(n_modes: int | None, friction: float) -> ModeSelection:
-    """Get the n_modes slowest modes, or by default every mode slower than a quarter of the friction, and at least one (in any units of 1 / time).
-
-    A quarter of the friction is clear of the in-well vibrations, which decay
-    at about half of it, and of the momentum relaxation, at about the
-    friction: the modes below it are the hops between sites, and the exchange
-    between sites of different kinds.
-
-    Raises
-    ------
-    ValueError
-        If n_modes is negative.
-    """  # ruff:ignore[docstring-extraneous-exception]
-    check_mode_count(n_modes)
-    if n_modes is None:
-        return ModeSelection(count=1, rate=0.25 * friction)
-    return ModeSelection(count=n_modes, rate=-np.inf)
 
 
 def select_modes(
     rates: np.ndarray[Any, np.dtype[np.complex128]],
     amplitudes: np.ndarray[Any, np.dtype[np.complex128]],
-    selection: ModeSelection,
+    count: int,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
 ]:
-    """Get the modes the selection asks for, slowest first."""
+    """Get the count slowest modes, slowest first."""
     order = np.argsort(-rates.real, kind="stable")
     rates, amplitudes = rates[order], amplitudes[order]
-    count = max(selection.count, int(np.count_nonzero(rates.real > -selection.rate)))
     return rates[:count], amplitudes[:count]
 
 

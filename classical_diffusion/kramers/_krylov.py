@@ -401,19 +401,17 @@ def get_modal_sum(problem: KrylovProblem, start: np.ndarray) -> ModalSum:
     raise RuntimeError(msg)
 
 
-def get_slow_pairs(  # ruff:ignore[too-many-arguments]
+def get_slow_pairs(
     apply: Callable[[np.ndarray], np.ndarray],
     propagate: Callable[[np.ndarray], np.ndarray],
     start: np.ndarray,
     *,
-    duration: float,
-    rate: float,
     count: int,
     residual: float,
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
 ]:
-    """Get the eigenvalues and vectors (lambda, r) of A that start holds with Re lambda > -rate, and at least the count slowest, as Ritz pairs of E = e^{A tau} (`propagate`).
+    """Get the eigenvalues and vectors (lambda, r) of the count slowest modes of A that start holds, as Ritz pairs of E = e^{A tau} (`propagate`).
 
     E maps the slow modes near 1 and the fast ones near 0, so its Arnoldi
     space of start finds the slow modes in a few vectors, where that of A
@@ -439,9 +437,7 @@ def get_slow_pairs(  # ruff:ignore[too-many-arguments]
         m = arnoldi.steps
         mu, ritz = scipy.linalg.eig(arnoldi.hessenberg[:m, :m])
         order = np.argsort(-np.abs(mu))
-        wanted = order[
-            : max(count, int(np.count_nonzero(np.abs(mu) > np.exp(-rate * duration))))
-        ]
+        wanted = order[:count]
         pairs = ritz[:, wanted].T @ arnoldi.vectors[:m]
         images = np.array([apply(r.real) + 1j * apply(r.imag) for r in pairs])
         norms = np.sum(np.abs(pairs) ** 2, axis=1)

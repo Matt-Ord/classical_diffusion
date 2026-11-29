@@ -14,7 +14,6 @@ from classical_diffusion._results import (
     SlowModes,
     check_mode_count,
     fold_times,
-    get_mode_selection,
     get_unit_vector_along_direction,
 )
 from classical_diffusion.caldeira_leggett._bands import (
@@ -495,11 +494,6 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     )
 
 
-def _get_friction(system: PeriodicSystem, model: Model) -> float:
-    """Get the friction in the natural units of the model."""
-    return float(system.gamma) * model.units.time_into(1.0, system.units)
-
-
 def _warn_friction(system: PeriodicSystem) -> None:
     """Warn if the friction is beyond max_friction, where the model error of the universal Lindblad equation is over 1%."""
     # The largest hbar gamma / k_B T at which the universal Lindblad equation is within 1% of the Caldeira-Leggett model.
@@ -615,7 +609,7 @@ def solve_isf(
 def get_slow_modes(
     system: PeriodicSystem,
     delta_k: tuple[float, ...],
-    n_modes: int | None = None,
+    n_modes: int = 1,
     *,
     config: CaldeiraLeggettConfig = DEFAULT_CONFIG,
     evolution_config: EvolutionConfig = DEFAULT_EVOLUTION_CONFIG,
@@ -642,8 +636,7 @@ def get_slow_modes(
     delta_k
         The scattering wavevector, in the units of the system.
     n_modes
-        The number of modes, by default every mode slower than a quarter of
-        the friction, and at least one. At dK = 0 the only mode seen is the
+        The number of modes, slowest first: by default the slowest. At dK = 0 the only mode seen is the
         steady state, so fewer are found.
     config
         The basis and linear solves, see `CaldeiraLeggettConfig`.
@@ -676,12 +669,11 @@ def get_slow_modes(
     eigen = sector.eigen
     start = to_eigen(eigen, jnp.asarray(sector.initial))
     measurement = get_measurement(eigen, jnp.asarray(sector.observable))
-    friction = _get_friction(system, sector.model)
     modes, _ = find_slow_modes(
         eigen,
         start,
         measurement,
-        get_mode_selection(n_modes, friction),
+        n_modes,
         config=evolution_config,
     )
     return SlowModes(
