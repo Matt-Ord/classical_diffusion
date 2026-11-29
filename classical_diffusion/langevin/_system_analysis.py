@@ -265,17 +265,15 @@ def get_characteristic_friction_time(system: System) -> float:
     return 1 / system.gamma
 
 
-_N_SAMPLES = 1_000_000
-
-
 @timed
 def get_under_barrier_probability(
     system: System, barrier_energy: float, *, _key: jax.Array | None = None
 ) -> float:
+    n_samples = 1_000_000
     _key = _get_key(_key)
 
     x_points, p_points = get_random_initial_conditions_ext(
-        system, n_samples=_N_SAMPLES, _key=_key
+        system, n_samples=n_samples, _key=_key
     )
     energies = _get_energy(system, x_points, p_points)
     return np.mean(energies < barrier_energy)

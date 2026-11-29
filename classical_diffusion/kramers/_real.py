@@ -30,10 +30,6 @@ def get_hermite_indices(
     return np.array(indices, dtype=np.int64).reshape(-1, n_dim)
 
 
-_THERMAL_WIDTH = np.sqrt(2.0)
-"""The width s of the Hermite functions h_n(p / s) / sqrt(s) whose first is sqrt of the Maxwellian, e^{-p^2 / 4}."""
-
-
 def get_momentum_reach(model: Model) -> float:
     """Get the momentum, in thermal momenta, which the Hermite functions must reach: sqrt(2 (E_s + 25)).
 
@@ -47,12 +43,10 @@ def get_momentum_reach(model: Model) -> float:
     Maxwellian is cut. For hydrogen (E_s = 10.5 k_B T) it is 8.4: with
     7.1, D converged only algebraically in the order.
     """
+    # The energy above the saddle, in units of k_B T, up to which the Hermite functions resolve the momentum.
+    margin = 25.0
     saddle, minimum = get_saddle_energy(model.system)
-    return float(np.sqrt(2 * (saddle - minimum + _MARGIN)))
-
-
-_MARGIN = 25.0
-"""The energy above the saddle, in units of k_B T, up to which the Hermite functions resolve the momentum."""
+    return float(np.sqrt(2 * (saddle - minimum + margin)))
 
 
 def get_width(max_order: int, reach: float) -> float:
@@ -68,7 +62,9 @@ def get_width(max_order: int, reach: float) -> float:
     structure with ~ gamma^{-1/2} functions rather than ~ 1 / gamma: for D
     of lithium on Cu(111) at 1e10 s^-1, 512 rather than 32768.
     """
-    return min(_THERMAL_WIDTH, reach / np.sqrt(2 * max_order + 1))
+    # The width s of the Hermite functions h_n(p / s) / sqrt(s) whose first is sqrt of the Maxwellian, e^{-p^2 / 4}.
+    thermal_width = np.sqrt(2.0)
+    return min(thermal_width, reach / np.sqrt(2 * max_order + 1))
 
 
 def get_real_ladders(

@@ -44,24 +44,8 @@ continued fraction of the tridiagonal, O(m), checked on the device after
 each block (`_advance`); only once it agrees are the poles of the
 tridiagonal found, O(m^3) by LAPACK (`get_poles`).
 """
-_SPREAD = 16
-"""The fraction of the steps so far, 1 / _SPREAD, below which two evaluations of F_m are not apart (`_evolve`).
-
-An evaluation finds the poles of T_m, O(m^2): about 1 s at m = 1,500. Up to
-m = 800 (every benchmark case) the evaluations stay a block apart.
-"""
 _TRANSFER_BLOCK = 10
 """The steps of each block of the solve for the transfer function, which converges in tens of steps."""
-_STEPS_PER_STATE = 10
-"""The most Lanczos steps, per state of the sector (`_get_max_steps`).
-
-Exact two-sided Lanczos ends by n steps in a sector of n states, but in
-finite precision, without rebiorthogonalization, copies of converged poles
-fill more: underdamped hydrogen (gamma = 0.01 / ps, 150 K, 360 states) over
-2000 ps needs 2,000 to 2,300 steps at 0.05 |G| (6.4 per state), lithium at
-300 K with gamma = 0.05 / ps (1,800 states) 3,500 at 0.3 |G|, and at most
-0.7 per state for hydrogen at 100 and 1000 times its mass and xenon.
-"""
 # There is no test for a near breakdown (a small cosine |<w, v>| / (|w| |v|)
 # of the next pair of Lanczos vectors): small cosines are common for these
 # non-normal Liouvillians and harmless (3.8e-9 to 4e-5 over the benchmark,
@@ -72,10 +56,6 @@ fill more: underdamped hydrogen (gamma = 0.01 / ps, 150 K, 360 states) over
 # The one exact breakdown, a measurement orthogonal to X_0 (F(0) = 0), is
 # cured by splitting the measurement (`get_reduced_evolution`).
 _EPS = float(np.finfo(float).eps)
-_INVARIANT = 1e-13
-"""The norm of the next Lanczos vector, relative to the tridiagonal, below which the Krylov space is invariant and T_m exact."""
-_TRANSFER_TOL = 0.1
-"""The accuracy of the transfer function at 1 / span, in units of the tolerance it is compared to."""
 _FREQUENCIES = 16
 """The frequencies, from 1 to 1000 times the real part on each side of zero, at which the transform of F_m is compared between blocks before it is evaluated in time."""
 _ROUNDOFF = 1e-8
@@ -97,8 +77,6 @@ in 1D and 2D (15 cases, stop 1e-4, 1e-6 and 1e-8, replayed from stored
 coefficients) with an error of up to 1.4 stop (sodium in 1D at 0.3 |G|,
 1e-8); with two, of up to 0.35 stop, for one block more.
 """
-_SPLIT_SEED = 2026
-"""The seed of the vector that splits a measurement orthogonal to the start."""
 
 
 def _trace(x: jax.Array) -> jax.Array:
@@ -113,8 +91,17 @@ _LINES = 24
 
 
 def _get_max_steps(start: jax.Array) -> int:
-    """Get the most Lanczos steps of a recurrence from a state of the sector (_STEPS_PER_STATE)."""
-    return _STEPS_PER_STATE * start.size
+    """Get the most Lanczos steps of a recurrence from a state of the sector (steps_per_state)."""
+    # The most Lanczos steps, per state of the sector (`_get_max_steps`).
+    #
+    # Exact two-sided Lanczos ends by n steps in a sector of n states, but in
+    # finite precision, without rebiorthogonalization, copies of converged poles
+    # fill more: underdamped hydrogen (gamma = 0.01 / ps, 150 K, 360 states) over
+    # 2000 ps needs 2,000 to 2,300 steps at 0.05 |G| (6.4 per state), lithium at
+    # 300 K with gamma = 0.05 / ps (1,800 states) 3,500 at 0.3 |G|, and at most
+    # 0.7 per state for hydrogen at 100 and 1000 times its mass and xenon.
+    steps_per_state = 10
+    return steps_per_state * start.size
 
 
 @jax.tree_util.register_dataclass
@@ -368,6 +355,8 @@ def _take(  # ruff:ignore[too-many-arguments]
     preconditioned. With a span, the space is also invariant once T_m is
     exact over it (`_get_exact`).
     """
+    # The norm of the next Lanczos vector, relative to the tridiagonal, below which the Krylov space is invariant and T_m exact.
+    invariant_tol = 1e-13
     vectors, out = _steps(
         eigen, recurrence.vectors, shift, steps=steps, preconditioned=preconditioned
     )
@@ -375,7 +364,7 @@ def _take(  # ruff:ignore[too-many-arguments]
     # The next right or left vector vanishes: the space is invariant, and
     # T_m is exact
     invariant = ~(jnp.isfinite(alpha) & jnp.isfinite(beta) & jnp.isfinite(delta)) | (
-        jnp.minimum(jnp.abs(delta), jnp.abs(w_hat) / jnp.abs(w)) <= _INVARIANT * norm
+        jnp.minimum(jnp.abs(delta), jnp.abs(w_hat) / jnp.abs(w)) <= invariant_tol * norm
     )
     if span is not None:
         invariant |= _get_exact(recurrence, alpha, beta * delta, span)
@@ -766,6 +755,13 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
     RuntimeError
         If either does not converge in the most steps (`_get_max_steps`).
     """
+    # The accuracy of the transfer function at 1 / span, in units of the tolerance it is compared to.
+    transfer_tol = 0.1
+    # The fraction of the steps so far, 1 / spread, below which two evaluations of F_m are not apart (`_evolve`).
+    #
+    # An evaluation finds the poles of T_m, O(m^2): about 1 s at m = 1,500. Up to
+    # m = 800 (every benchmark case) the evaluations stay a block apart.
+    spread = 16
     span = float(times.max())
     s = 1 / span
     max_steps = _get_max_steps(start)
@@ -780,7 +776,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
         count=len(times),
     )
     plateau, first = (complex(x) for x in jax.device_get((initial, scale)))
-    accuracy = _TRANSFER_TOL * tolerance / s
+    accuracy = transfer_tol * tolerance / s
     reference, transfer_applications = _get_transfer(
         eigen, start, measurement, s, accuracy
     )
@@ -846,13 +842,13 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
             chunk=chunk,
         )
         last = (values[: len(times)], _TRUE, agreed)
-        # Evaluations O(m^2) at least m / _SPREAD steps apart, so that their
+        # Evaluations O(m^2) at least m / spread steps apart, so that their
         # cost is at most about 6 times that of the last
         screen = dataclasses.replace(
             screen,
             reset=_FALSE,
             due=jnp.asarray(
-                steps + max(_BLOCK, steps // _SPREAD // _BLOCK * _BLOCK), int
+                steps + max(_BLOCK, steps // spread // _BLOCK * _BLOCK), int
             ),
         )
         if jax.device_get(done):
@@ -998,6 +994,8 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
         If a split measurement is orthogonal to the start too, or a
         recurrence does not converge in the most steps (`_get_max_steps`).
     """
+    # The seed of the vector that splits a measurement orthogonal to the start.
+    split_seed = 2026
     times = np.asarray(times, dtype=np.float64)
     start, measurement, steady, first, size = _prepare(
         eigen, initial, observable, steady_state
@@ -1015,7 +1013,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
         return _evolve(eigen, start, measurement, times, tolerance, config.stop, steady)
     except _BreakdownError:
         pass
-    rng = np.random.default_rng(_SPLIT_SEED)
+    rng = np.random.default_rng(split_seed)
     split = jnp.asarray(
         rng.standard_normal(start.shape) + 1j * rng.standard_normal(start.shape)
     )

@@ -38,17 +38,15 @@ def on_cpu[**P, R](function: Callable[P, R]) -> Callable[P, R]:
 
 
 def _get_padded_size(size: int) -> int:
-    """Get the size of the arrays of a matrix of this size: the next power of sqrt(2), and at least _SMALLEST.
+    """Get the size of the arrays of a matrix of this size: the next power of sqrt(2), and at least smallest.
 
     The jitted programs are compiled once for each size (0.25 s each for the
     Arnoldi method), so the bases of a basis that grows by 1.3 each round
     share a few of them, and the small bases (milliseconds of work each)
     share one.
     """
-    return max(_SMALLEST, int(np.ceil(2 ** (np.ceil(2 * np.log2(size)) / 2))))
-
-
-_SMALLEST = 4096
+    smallest = 4096
+    return max(smallest, int(np.ceil(2 ** (np.ceil(2 * np.log2(size)) / 2))))
 
 
 @jax.tree_util.register_dataclass

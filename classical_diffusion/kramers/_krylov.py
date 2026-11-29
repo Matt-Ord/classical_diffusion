@@ -425,7 +425,8 @@ def get_slow_pairs(  # ruff:ignore[too-many-arguments]
     Raises
     ------
     RuntimeError
-        If the pairs do not converge within _MAX_SLOW_STEPS vectors.
+        If the pairs do not converge within 60 vectors (those of lithium on
+        Cu(111) at 10 times its friction converge in 10).
     """
     size = float(np.linalg.norm(start))
     vectors = np.zeros((count + 8, start.size))
@@ -433,7 +434,7 @@ def get_slow_pairs(  # ruff:ignore[too-many-arguments]
     arnoldi = _Arnoldi(
         apply=propagate, vectors=vectors, hessenberg=np.zeros((count + 8, count + 7))
     )
-    while arnoldi.steps < _MAX_SLOW_STEPS:
+    while arnoldi.steps < 60:  # ruff:ignore[magic-value-comparison]
         arnoldi.extend(1)
         m = arnoldi.steps
         mu, ritz = scipy.linalg.eig(arnoldi.hessenberg[:m, :m])
@@ -449,9 +450,5 @@ def get_slow_pairs(  # ruff:ignore[too-many-arguments]
         converged = len(wanted) >= count and np.all(errors <= residual * np.sqrt(norms))
         if arnoldi.invariant or converged:
             return values, pairs
-    msg = f"The slow modes did not converge within {_MAX_SLOW_STEPS} vectors"
+    msg = "The slow modes did not converge within 60 vectors"
     raise RuntimeError(msg)
-
-
-_MAX_SLOW_STEPS = 60
-"""The most vectors of the Arnoldi space of e^{A tau} for the slow modes: those of lithium on Cu(111) at 10 times its friction converge in 10."""

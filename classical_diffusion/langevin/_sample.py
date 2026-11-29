@@ -9,9 +9,6 @@ if TYPE_CHECKING:
     from classical_diffusion.langevin import CanonicalSystem
 
 
-_SAMPLE_REGION = 10
-
-
 @jax.jit(static_argnames=("n_samples",))
 def _sample_initial_conditions(
     system: "CanonicalSystem",  # ruff: ignore[quoted-annotation]
@@ -21,6 +18,7 @@ def _sample_initial_conditions(
     _key: jax.Array,
 ) -> tuple[jax.Array, jax.Array]:
 
+    sample_region = 10
     potential_fn = sp.lambdify(
         system.lambda_symbols,
         system.potential_expr,
@@ -42,8 +40,8 @@ def _sample_initial_conditions(
             key, _x, _p, _ = state
             key, kx, ku, kp = jax.random.split(key, 4)
 
-            # Draw position candidate from full continuous space q(x) ~ N(0, _SAMPLE_REGION^2 * I)
-            x_candidate = jax.random.normal(kx, shape=(system.n_dim,)) * _SAMPLE_REGION
+            # Draw position candidate from full continuous space q(x) ~ N(0, sample_region^2 * I)
+            x_candidate = jax.random.normal(kx, shape=(system.n_dim,)) * sample_region
             v = potential_fn(*x_candidate, *system.params)
 
             p_candidate = jax.random.normal(kp, (system.n_dim,)) * p_std

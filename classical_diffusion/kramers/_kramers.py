@@ -572,10 +572,6 @@ def _get_stepped_slow_modes(
     return values, overlap**2 / form / problem.norm
 
 
-_PANEL_NODES = 16
-"""The Gauss-Legendre nodes on each panel of the integral of the velocity autocorrelation."""
-
-
 def _get_doubled_mean_square(
     problem: _Problem[MatrixFreeOperator],
     v: np.ndarray[Any, np.dtype[np.float64]],
@@ -591,10 +587,11 @@ def _get_doubled_mean_square(
     2 (t int_0^t C - int_0^t s C), each integral a cumulative sum over the
     panels, exact for C a polynomial of degree 31 on each panel.
     """
-    nodes, weights = np.polynomial.legendre.leggauss(_PANEL_NODES)
+    nodes, weights = np.polynomial.legendre.leggauss(16)
     edges = [0.0]
     for t in times[1:]:
-        count = max(1, int(np.ceil((t - edges[-1]) / _PANEL_LENGTH)))
+        # Panels no longer than a thermal transit of the length unit
+        count = max(1, int(np.ceil(t - edges[-1])))
         edges.extend(np.linspace(edges[-1], t, count + 1)[1:].tolist())
     edges_array = np.array(edges)
     middle = 0.5 * (edges_array[1:] + edges_array[:-1])
@@ -618,10 +615,6 @@ def _get_doubled_mean_square(
     cumulative_sc = np.concatenate([[0.0], np.cumsum(panel_sc)])
     at = np.searchsorted(edges_array, times)
     return 2 * (times * cumulative_c[at] - cumulative_sc[at])
-
-
-_PANEL_LENGTH = 1.0
-"""The longest panel of the integral of the velocity autocorrelation, in units of the transit time of the length unit at the thermal velocity."""
 
 
 def _get_diffusion(

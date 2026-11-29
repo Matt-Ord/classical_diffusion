@@ -46,10 +46,6 @@ _PAD = 2
 """The largest Hermite ladder offset: the friction in narrowed Hermite functions couples n to n +- 2."""
 
 
-_BANDS = (4, 2)
-"""The slabs the Hermite and the plane wave axes are cut into (along their first axis), each trimmed to the basis (`_Kernel`)."""
-
-
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True, kw_only=True)
 class _Kernel:
@@ -254,6 +250,8 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
     delta_k: np.ndarray[Any, np.dtype[np.float64]],
 ) -> MatrixFreeOperator:
     """Build the real form of the Kramers operator at K on the Hermite multi-indices of the width and the plane waves, as a stencil: the operator of `build_real_operator`, from the same parts."""
+    # The slabs the Hermite and the plane wave axes are cut into (along their first axis), each trimmed to the basis (`_Kernel`).
+    slab_counts = (4, 2)
     n_dim = model.n_dim
     max_order = int(indices.sum(axis=1).max())
     p, dp, friction = get_real_ladders(max_order, width)
@@ -290,8 +288,8 @@ def build_matrix_free_operator(  # ruff:ignore[too-many-locals]
         )
         return boxes, which, local, np.array([int(np.prod(sh)) for sh in shapes])
 
-    hermite_blocks, h_slab, h_local, h_size = cut(indices, _BANDS[0])
-    wave_blocks, w_slab, w_local, w_size = cut(waves, _BANDS[1])
+    hermite_blocks, h_slab, h_local, h_size = cut(indices, slab_counts[0])
+    wave_blocks, w_slab, w_local, w_size = cut(waves, slab_counts[1])
     blocks = [h + w for h in hermite_blocks for w in wave_blocks]
     sizes = np.outer(h_size, w_size).ravel()
     starts = np.concatenate([[0], np.cumsum(sizes)])[:-1].reshape(
@@ -432,25 +430,19 @@ def _combine(blocks: tuple[jax.Array, ...], c: jax.Array) -> jax.Array:
     )
 
 
-_STATES = 8
-"""The states whose J-forms are found from the states themselves (padded to this number, so one shape compiles), rather than from the J-Gram matrix of the basis."""
-
-
 @jax.jit
 def _forms(blocks: tuple[jax.Array, ...], c: jax.Array, parity: jax.Array) -> jax.Array:
     states = _combine(blocks, c)
     return jnp.sum(states * parity * states, axis=1)
 
 
-_TILE = 2**16
-"""The columns of the basis read at a time for its J-Gram matrix (`_gram`)."""
-
-
 @jax.jit
 def _gram(blocks: tuple[jax.Array, ...], parity: jax.Array) -> jax.Array:
     """Get V J V^T, a tile of columns at a time: the blocks joined whole, and times J, took 0.4 GB at 759k unknowns."""
+    # The columns of the basis read at a time for its J-Gram matrix (`_gram`).
+    tile_size = 2**16
     size = parity.size
-    tile = min(_TILE, size)
+    tile = min(tile_size, size)
 
     def add(i: jax.Array, gram: jax.Array) -> jax.Array:
         # The last tile starts early, over columns already added, with no weight
@@ -473,9 +465,11 @@ def _get_forms(
     step: _Step, coefficients: np.ndarray[Any, np.dtype[np.float64]], parity: jax.Array
 ) -> np.ndarray[Any, np.dtype[np.float64]]:
     """Get s^T J s for each state s = c V, by whichever is cheaper: the states, O(k m n) for k of them, or the J-Gram matrix of the basis, O(m^2 n)."""
+    # The states whose J-forms are found from the states themselves (padded to this number, so one shape compiles), rather than from the J-Gram matrix of the basis.
+    states = 8
     k, rows = coefficients.shape
-    if k <= _STATES:
-        padded = _padded(coefficients, step, _STATES)
+    if k <= states:
+        padded = _padded(coefficients, step, states)
         return np.asarray(_forms(step.blocks, padded, parity))[:k]
     gram = np.asarray(_gram(step.blocks, parity))[:rows, :rows]
     return np.einsum("ki,ij,kj->k", coefficients, gram, coefficients)
@@ -627,15 +621,6 @@ def propagate_state(
     return np.array(state), np.array(integral), count
 
 
-_MINRES_RTOL = 1e-12
-"""The residual of MINRES relative to |J b| (`solve_symmetric`).
-
-D is a small difference of terms of order D_0 over a barrier: over 1D
-cosines of 0-15 k_B T at 0.2-8 ps^-1, a residual of 1e-12 left D within
-1.4e-8 of the sparse LU, and 1e-10 within 8e-5 at 15 k_B T and 0.2 ps^-1.
-"""
-
-
 def _lanczos_step(
     apply: Callable[[jax.Array], jax.Array], lanczos: tuple, k: jax.Array
 ) -> tuple[jax.Array, jax.Array, tuple]:
@@ -726,9 +711,15 @@ def solve_symmetric(
     RuntimeError
         If MINRES does not reach the residual in as many iterations as unknowns.
     """
+    # The residual of MINRES relative to |J b| (`solve_symmetric`).
+    #
+    # D is a small difference of terms of order D_0 over a barrier: over 1D
+    # cosines of 0-15 k_B T at 0.2-8 ps^-1, a residual of 1e-12 left D within
+    # 1.4e-8 of the sparse LU, and 1e-10 within 8e-5 at 15 k_B T and 0.2 ps^-1.
+    minres_rtol = 1e-12
     device_parity = jnp.asarray(parity)
     rhs_j = device_parity * jnp.asarray(rhs)
-    x, count = _minres(operator.kernel, device_parity, rhs_j, _MINRES_RTOL, rhs.size)
+    x, count = _minres(operator.kernel, device_parity, rhs_j, minres_rtol, rhs.size)
     if int(count) >= rhs.size:
         msg = "MINRES did not converge on (-J L) x = J b"
         raise RuntimeError(msg)

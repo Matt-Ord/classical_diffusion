@@ -378,13 +378,6 @@ class _Sector:
     """The steady state in the bands of the sector, if dK is on the reciprocal lattice: the sector is then that of dK = 0, whose Liouvillian preserves the trace."""
 
 
-_LOST_RATE = 0.25
-"""The rate (per k_B T of the cutoff) at which the part of rho e^{-i dK x} kicked above the highest band falls, before two cutoffs measure it.
-
-For hydrogen on Cu(111) in 1D at 2 |G| it falls as exp(-0.27 E).
-"""
-
-
 def _raise_cutoff(
     system: PeriodicSystem,
     config: CaldeiraLeggettConfig,
@@ -392,8 +385,12 @@ def _raise_cutoff(
     lost: float,
     last: tuple[float, float] | None,
 ) -> Model:
-    """Get the model with the cutoff raised by as much as the loss of the ISF at t = 0 needs to fall to config.basis_tol, at the rate it fell from the last (cutoff, loss), or _LOST_RATE."""
-    rate = _LOST_RATE
+    """Get the model with the cutoff raised by as much as the loss of the ISF at t = 0 needs to fall to config.basis_tol, at the rate it fell from the last (cutoff, loss), or lost_rate."""
+    # The rate (per k_B T of the cutoff) at which the part of rho e^{-i dK x} kicked above the highest band falls, before two cutoffs measure it.
+    #
+    # For hydrogen on Cu(111) in 1D at 2 |G| it falls as exp(-0.27 E).
+    lost_rate = 0.25
+    rate = lost_rate
     if last is not None and lost < last[1]:
         rate = np.log(last[1] / lost) / (model.cutoff - last[0])
     growth = np.log(lost / config.basis_tol) / float(np.clip(rate, 0.1, 1.0))
@@ -405,10 +402,6 @@ def _raise_cutoff(
         ),
         plane_wave_factor=model.plane_wave_factor,
     )
-
-
-_ON_GRID = 1e-9
-"""The distance from a point of the grid of crystal momenta, in units of its spacing, below which dK is on it (`_get_sector`)."""
 
 
 def _get_sector(  # ruff:ignore[too-many-locals]
@@ -432,6 +425,8 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     RuntimeError
         If the loss is not below the tolerance after _MAX_TRIES tries.
     """
+    # The distance from a point of the grid of crystal momenta, in units of its spacing, below which dK is on it (`_get_sector`).
+    on_grid = 1e-9
     state = get_steady_state.load_or_call_uncached(system, config=config)
     model, bands, density_matrix = state.model, state.bands, state.density_matrix
     # dK is split into the nearest point n @ cell_reciprocal_lattice_vectors and an offset
@@ -448,7 +443,7 @@ def _get_sector(  # ruff:ignore[too-many-locals]
     shift = tuple(-int(i) for i in n)
     # An offset of round off, as dK = |G| has in the natural units, is none,
     # so that the sector of dK on the grid is exactly that of its point
-    offset = np.where(np.abs(fraction - n) < _ON_GRID, 0.0, fraction - n) @ (
+    offset = np.where(np.abs(fraction - n) < on_grid, 0.0, fraction - n) @ (
         model.cell_reciprocal_lattice_vectors
     )
     shifted_index = get_shifted_momentum_index(model, shift)
@@ -505,29 +500,26 @@ def _get_friction(system: PeriodicSystem, model: Model) -> float:
     return float(system.gamma) * model.units.time_into(1.0, system.units)
 
 
-_MAX_FRICTION = 0.4
-"""The largest hbar gamma / k_B T at which the universal Lindblad equation is within 1% of the Caldeira-Leggett model.
-
-A Lindblad equation needs the bath to forget faster than the system relaxes
-(the Born-Markov approximation): the correlation time of an Ohmic bath,
-hbar / k_B T, short against the damping time 1 / gamma. The error is
-measured on a free particle, whose diffusion constant in the Ohmic
-Caldeira-Leggett model is k_B T / m gamma exactly at any temperature: the
-universal Lindblad equation gives (k_B T / m gamma) (1 + (hbar gamma / 4 k_B T)^2),
-to within the floor of 2e-4 of friction_tol = 1e-4, at hbar gamma / k_B T
-from 0.1 to 2 (1.0027 at 0.2, 1.0101 at 0.4, 1.0158 at 0.5, 1.0626 at 1,
-1.2500 at 2), for the masses of H, Li and Na at 100-300 K, which give the
-same ratio at the same hbar gamma / k_B T. The error passes 1% at 0.4.
-Hydrogen on Cu(111) at 15 ps^-1 and 150 K is at 0.76, 3.6%.
-"""
-
-
 def _warn_friction(system: PeriodicSystem) -> None:
-    """Warn if the friction is beyond _MAX_FRICTION, where the model error of the universal Lindblad equation is over 1%."""
+    """Warn if the friction is beyond max_friction, where the model error of the universal Lindblad equation is over 1%."""
+    # The largest hbar gamma / k_B T at which the universal Lindblad equation is within 1% of the Caldeira-Leggett model.
+    #
+    # A Lindblad equation needs the bath to forget faster than the system relaxes
+    # (the Born-Markov approximation): the correlation time of an Ohmic bath,
+    # hbar / k_B T, short against the damping time 1 / gamma. The error is
+    # measured on a free particle, whose diffusion constant in the Ohmic
+    # Caldeira-Leggett model is k_B T / m gamma exactly at any temperature: the
+    # universal Lindblad equation gives (k_B T / m gamma) (1 + (hbar gamma / 4 k_B T)^2),
+    # to within the floor of 2e-4 of friction_tol = 1e-4, at hbar gamma / k_B T
+    # from 0.1 to 2 (1.0027 at 0.2, 1.0101 at 0.4, 1.0158 at 0.5, 1.0626 at 1,
+    # 1.2500 at 2), for the masses of H, Li and Na at 100-300 K, which give the
+    # same ratio at the same hbar gamma / k_B T. The error passes 1% at 0.4.
+    # Hydrogen on Cu(111) at 15 ps^-1 and 150 K is at 0.76, 3.6%.
+    max_friction = 0.4
     ratio = float(system.gamma) * system.units.hbar / system.kbt
-    if ratio > _MAX_FRICTION:
+    if ratio > max_friction:
         msg = (
-            f"hbar gamma / k_B T = {ratio:.2f} is above {_MAX_FRICTION}: the "
+            f"hbar gamma / k_B T = {ratio:.2f} is above {max_friction}: the "
             "universal Lindblad equation is no longer Markovian, and overestimates "
             f"the diffusion constant of a free particle by {(ratio / 4) ** 2:.1%}"
         )
@@ -592,7 +584,7 @@ def solve_isf(
     -----
     UserWarning
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
-        overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
+        overestimates D of a free particle by over 1% (`_warn_friction`).
     """  # ruff:ignore[docstring-extraneous-exception]
     magnitudes, unfold = fold_times(time_span.times)
     _warn_friction(system)
@@ -667,7 +659,7 @@ def get_slow_modes(
     -----
     UserWarning
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
-        overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
+        overestimates D of a free particle by over 1% (`_warn_friction`).
     """  # ruff:ignore[docstring-extraneous-exception]
     check_mode_count(n_modes)
     _warn_friction(system)
@@ -734,7 +726,7 @@ def get_diffusion_constant(
     -----
     UserWarning
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
-        overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
+        overestimates D of a free particle by over 1% (`_warn_friction`).
     """
     _warn_friction(system)
     state = _get_state(system, config, direction)
@@ -822,7 +814,7 @@ def solve_rms(
     -----
     UserWarning
         If hbar gamma / k_B T > 0.4, where the universal Lindblad equation
-        overestimates D of a free particle by over 1% (`_MAX_FRICTION`).
+        overestimates D of a free particle by over 1% (`_warn_friction`).
     """  # ruff:ignore[docstring-extraneous-exception]
     magnitudes, unfold = fold_times(time_span.times)
     _warn_friction(system)

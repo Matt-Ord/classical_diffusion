@@ -117,9 +117,6 @@ def scaled_delta_k(
 
 _BLOCK = 8
 """The Golub-Kahan steps between evaluations of the modal sum."""
-_WINDOW_DECAYS = 20.0
-"""The decay times of the slowest mode seen over which its window extends (`get_slow_window_modes`)."""
-_MAX_WINDOWS = 6
 WEIGHT_FLOOR = 1e-12
 """The weight in the ISF below which a mode is not reported."""
 
@@ -138,21 +135,23 @@ def get_slow_window_modes(
     Raises
     ------
     RuntimeError
-        If the window still grows after _MAX_WINDOWS windows.
+        If the window still grows after max_windows windows.
     """
-    for _ in range(_MAX_WINDOWS):
+    max_windows = 6
+    # The decay times of the slowest mode seen over which its window extends (`get_slow_window_modes`).
+    window_decays = 20.0
+    for _ in range(max_windows):
         modes = modes_over(window)
         rates, weights = modes.kept
         decaying = rates.real[(rates.real < 0) & (np.abs(weights) > WEIGHT_FLOOR)]
-        slowest = _WINDOW_DECAYS / -decaying.max() if len(decaying) else window
+        slowest = window_decays / -decaying.max() if len(decaying) else window
         if slowest <= 1.5 * window:
             return modes
         window = slowest
-    msg = f"The slow modes did not converge within {_MAX_WINDOWS} windows"
+    msg = f"The slow modes did not converge within {max_windows} windows"
     raise RuntimeError(msg)
 
 
-_MAX_ROUNDS = 12
 _GROW = 1.3
 
 
@@ -170,8 +169,9 @@ def _converge_radius[R](
     Raises
     ------
     RuntimeError
-        If the result does not converge within _MAX_ROUNDS.
+        If the result does not converge within max_rounds.
     """
+    max_rounds = 12
     vectors = get_plane_waves(model, config.amplitude_tol)
     radius = max(
         float(
@@ -180,7 +180,7 @@ def _converge_radius[R](
         1.0,
     )
     previous = compute(get_plane_waves_within(model, radius))
-    for _ in range(_MAX_ROUNDS):
+    for _ in range(max_rounds):
         radius *= _GROW
         current = compute(get_plane_waves_within(model, radius))
         if change(previous, current) < config.tol / 3:
@@ -361,10 +361,6 @@ def get_diffusion_constant_overdamped(
     )
 
 
-_LSQR_TOL = 1e-10
-"""The relative residual of the normal equations at which LSQR stops (`_get_diffusion_ratio`): the error of the least squares residual is quadratic in that of the solution."""
-
-
 def _get_diffusion_ratio(
     model: Model, unit: np.ndarray[Any, np.dtype[np.float64]], config: KramersConfig
 ) -> float:
@@ -385,6 +381,8 @@ def _get_diffusion_ratio(
     RuntimeError
         If D does not converge in the plane waves.
     """  # ruff:ignore[docstring-extraneous-exception]
+    # The relative residual of the normal equations at which LSQR stops (`_get_diffusion_ratio`): the error of the least squares residual is quadratic in that of the solution.
+    lsqr_tol = 1e-10
 
     def compute(vectors: np.ndarray[Any, np.dtype[np.int64]]) -> float:
         gradient = get_gradient_operator(model, vectors, np.zeros(model.n_dim))
@@ -401,8 +399,8 @@ def _get_diffusion_ratio(
         solution = scipy.sparse.linalg.lsqr(
             stacked,
             field,
-            atol=_LSQR_TOL,
-            btol=_LSQR_TOL,
+            atol=lsqr_tol,
+            btol=lsqr_tol,
             conlim=0,
             iter_lim=20 * len(vectors),
         )[0]

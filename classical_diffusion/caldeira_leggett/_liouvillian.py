@@ -17,10 +17,6 @@ if TYPE_CHECKING:
 
     from classical_diffusion.caldeira_leggett._bands import Bands
 
-_DEGENERATE_GAP = 1e-7
-"""Bands closer in energy than this (k_B T) are treated as degenerate."""
-_DERIVATIVE_STEP = 1e-5
-
 
 def _bath_amplitude(
     omega: np.ndarray[Any, np.dtype[np.float64]],
@@ -58,16 +54,6 @@ def _symmetric_spectrum_hilbert(
 
 _SHIFT = 8
 """The steps of the recurrence psi(z + 1) = psi(z) + 1 / z which take 1 + i y to a z where the asymptotic series of psi is exact to round off (`_real_digamma`)."""
-_ASYMPTOTIC = (
-    -1 / 12,
-    1 / 120,
-    -1 / 252,
-    1 / 240,
-    -1 / 132,
-    691 / 32760,
-    -1 / 12,
-)
-"""The coefficients -B_2k / 2k of z^{-2k} in the asymptotic series of psi(z) - ln z + 1 / 2z."""
 
 
 def _real_digamma(
@@ -82,13 +68,23 @@ def _real_digamma(
     derivative for Li on Cu(111) in 2D, at 2.5 us an element; this is ~50
     times faster.
     """
+    # The coefficients -B_2k / 2k of z^{-2k} in the asymptotic series of psi(z) - ln z + 1 / 2z.
+    asymptotic = (
+        -1 / 12,
+        1 / 120,
+        -1 / 252,
+        1 / 240,
+        -1 / 132,
+        691 / 32760,
+        -1 / 12,
+    )
     y = np.asarray(y, dtype=float)
     y2 = y * y
     recurrence = sum(k / (k * k + y2) for k in range(1, _SHIFT + 1))
     z = (_SHIFT + 1) + 1j * y
     w = 1 / (z * z)
     series = np.zeros_like(w)
-    for c in reversed(_ASYMPTOTIC):
+    for c in reversed(asymptotic):
         series = (series + c) * w
     psi = 0.5 * np.log((_SHIFT + 1) ** 2 + y2) - np.real(0.5 / z) + np.real(series)
     return psi - recurrence
@@ -273,11 +269,14 @@ def _get_perturbed_function(
     is the derivative of f, found by a central difference. f is the function
     at E_b - E_a (`_get_omega`).
     """
+    derivative_step = 1e-5
+    # Bands closer in energy than this (k_B T) are treated as degenerate.
+    degenerate_gap = 1e-7
     kick = kicks.matrices
     target_energies = energies[kicks.targets]
     omega = _get_omega(energies, kicks)
-    df = (function(omega + _DERIVATIVE_STEP) - function(omega - _DERIVATIVE_STEP)) / (
-        2 * _DERIVATIVE_STEP
+    df = (function(omega + derivative_step) - function(omega - derivative_step)) / (
+        2 * derivative_step
     )
 
     def split(
@@ -287,7 +286,7 @@ def _get_perturbed_function(
         np.ndarray[Any, np.dtype[np.complex128]],
         np.ndarray[Any, np.dtype[np.complex128]],
     ]:
-        degenerate = np.abs(gap) < _DEGENERATE_GAP
+        degenerate = np.abs(gap) < degenerate_gap
         return (
             np.where(degenerate, 0, v / np.where(degenerate, 1, gap)),
             np.where(degenerate, v, 0),

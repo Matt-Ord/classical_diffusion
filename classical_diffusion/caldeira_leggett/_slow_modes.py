@@ -51,11 +51,6 @@ the 4 modes of the ISF of hydrogen on Cu(111) in 2D at 0.3 |G|. At most 35
 or 50 GMRES iterations need 1,137 and 1,205, and a reduction of 0.01
 rather than 0.1 needs 1,312.
 """
-_MAX_OUTER = 60
-"""The largest number of iterations to find one mode."""
-_MAX_MODES = 50
-_ROUGH = 0.1
-"""The relative residual of a Ritz pair below which a selection is decided on it, as its value and weight are then close."""
 _RESTART = 20
 """The most Ritz vectors kept when the search space restarts after a mode is found.
 
@@ -534,13 +529,18 @@ def _search(
     Raises
     ------
     RuntimeError
-        If a mode does not converge in _MAX_OUTER iterations, or its search
+        If a mode does not converge in max_outer iterations, or its search
         stagnates.
     """
+    # The relative residual of a Ritz pair below which a selection is decided on it, as its value and weight are then close.
+    rough = 0.1
+    max_modes = 50
+    # The largest number of iterations to find one mode.
+    max_outer = 60
     search = _Search(eigen=eigen, start=start, measurement=measurement)
     floor = 1e3 * np.finfo(float).eps * float(jnp.abs(eigen.rates).max())
     by_rate = bool(np.isfinite(selection.rate))
-    target = _MAX_MODES if by_rate else selection.count
+    target = max_modes if by_rate else selection.count
     search.expand(start)
     iterations = 0
     # The search space is empty once X_0 is in the span of the modes locked
@@ -552,7 +552,7 @@ def _search(
         if (
             by_rate
             and len(search.locked) >= selection.count
-            and norm <= _ROUGH * abs(theta)
+            and norm <= rough * abs(theta)
             and theta.real < -selection.rate
         ):
             break
@@ -561,7 +561,7 @@ def _search(
             iterations = 0
             continue
         iterations += 1
-        if iterations > _MAX_OUTER or not search.correct(u, r, theta):
+        if iterations > max_outer or not search.correct(u, r, theta):
             msg = f"Jacobi-Davidson did not converge: |r| {norm:.1e} at {theta:.4e}"
             raise RuntimeError(msg)
     return search
