@@ -47,12 +47,7 @@ def get_momentum_reach(model: Model) -> float:
     Maxwellian is cut. For hydrogen (E_s = 10.5 k_B T) it is 8.4: with
     7.1, D converged only algebraically in the order.
     """
-    return _get_momentum_reach(tuple(model.potential), model.n_dim)
-
-
-@functools.cache
-def _get_momentum_reach(potential: tuple, n_dim: int) -> float:
-    saddle, minimum = get_saddle_energy(potential, n_dim)
+    saddle, minimum = get_saddle_energy(model.system)
     return float(np.sqrt(2 * (saddle - minimum + _MARGIN)))
 
 

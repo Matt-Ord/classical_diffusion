@@ -254,12 +254,12 @@ def build_model(
 
     natural = system.with_units(units)
     reciprocal_lattice_vectors = get_reciprocal_lattice_vectors(natural, 1.0)
-    potential = get_potential_terms(natural)
+    get_potential_terms(natural)
     friction_directions = get_friction_directions(reciprocal_lattice_vectors)
     n_periods = _get_period_count(
         reciprocal_lattice_vectors, friction_directions, config.friction_tol
     )
-    saddle_energy, minimum = get_saddle_energy(potential, len(system.lattice_vectors))
+    saddle_energy, minimum = get_saddle_energy(natural)
     plane_wave_energy = plane_wave_factor * (saddle_energy + cutoff - minimum)
     # Every crystal momentum shares the vectors G, so they reach the kinetic
     # energy cutoff around the crystal momentum furthest from zero. A shift

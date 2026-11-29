@@ -5,6 +5,7 @@ take the length unit as an argument.
 """
 
 # cspell: ignore ndimage
+import functools
 import itertools
 from typing import TYPE_CHECKING, Any
 
@@ -95,8 +96,8 @@ def _is_percolating(allowed: np.ndarray) -> bool:
     return False
 
 
-def get_saddle_energy(potential: Terms, n_dim: int) -> tuple[float, float]:
-    """Get the lowest energy E at which the region V < E connects a site to its periodic image along some lattice vector, and the minimum of the potential.
+def get_saddle_energy(system: PeriodicSystem) -> tuple[float, float]:
+    """Get the lowest energy E (in k_B T) at which the region V < E connects a site to its periodic image along some lattice vector, and the minimum of the potential, both without its constant.
 
     This is the energy of the saddle a particle must cross to diffuse along
     its easiest direction, found by bisection between the minimum and maximum
@@ -104,6 +105,11 @@ def get_saddle_energy(potential: Terms, n_dim: int) -> tuple[float, float]:
     Diffusion in a harder direction, such as across the troughs of an fcc(110)
     surface, is exponentially slower.
     """
+    return _get_saddle_energy(get_potential_terms(system), system.n_dim)
+
+
+@functools.cache
+def _get_saddle_energy(potential: Terms, n_dim: int) -> tuple[float, float]:
     largest = max((max(abs(c) for c in g) for g, _ in potential), default=1)
     n_grid = max(64 if n_dim < 3 else 24, 8 * largest)  # ruff:ignore[magic-value-comparison]
     values = get_potential_on_grid(potential, n_dim, n_grid)

@@ -137,7 +137,7 @@ def _get_initial_diffusion_basis(model: Model, config: KramersConfig) -> _Basis:
     Pt(111) in 1D, at 0.1 to 100 times their friction, with 0 to 40 % to
     spare; the basis is checked on D itself (`_converge_basis`).
     """
-    saddle, minimum = get_saddle_energy(tuple(model.potential), model.n_dim)
+    saddle, minimum = get_saddle_energy(model.system)
     energy = saddle - minimum
     root = np.sqrt(model.friction)
     vectors = get_plane_waves(model, np.sqrt(config.tol * np.exp(-energy)))
