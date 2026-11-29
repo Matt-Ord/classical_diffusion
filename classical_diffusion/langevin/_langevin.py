@@ -545,12 +545,18 @@ def solve_ensemble_ballistic[S: System](
 
 
 def _get_overdamped_langevin_units(system: System) -> UnitSystem:
-    """Units scaled for the overdamped Langevin equation."""
-    # dx = (F(x) / gamma) dt + sqrt(2 kB T / gamma) dW
-    # scale so the noise is of order 1, i.e. sqrt(2 kB T / gamma) * sqrt(dt) ~ 1
-    # so we want gamma approx 1 in the new units
-    characteristic_length = np.sqrt(system.kbt * system.m) / system.gamma
-    characteristic_length = np.sqrt(system.kbt / system.m) / system.gamma
+    """Units scaled for the overdamped Langevin equation, dx = (F(x) / m gamma) dt + sqrt(2 k_B T / m gamma) dW.
+
+    The unit of time is 1 / nu_0, nu_0 the larger of the friction and the
+    rate at which a well relaxes, about F_max^2 / (m k_B T gamma), the square
+    of the force rate of `_get_langevin_units` over the friction: with 1 / gamma
+    alone a step of `FixedStep` was 60 times the relaxation time of a cosine
+    of 3 k_B T at the friction of lithium on Cu(111).
+    """
+    rate_force = _get_max_force(system) / np.sqrt(system.m * system.kbt)
+    rate_force = 0.0 if rate_force == np.inf else float(rate_force)
+    nu_0 = max(system.gamma, rate_force**2 / system.gamma)
+    characteristic_length = np.sqrt(system.kbt / system.m) / nu_0
     return UnitSystem(
         boltzmann=1 / system.temperature,
         atomic_mass=system.units.atomic_mass / system.m,
@@ -569,7 +575,7 @@ def _solve_many_overdamped_path[S: System](
     _key: jax.Array | None = None,
 ) -> Path:
     return Path(
-        f"overdamped_{hash(system)}_{hash(time_span)}_{hash_array(initial_conditions)}_{hash(step_config)}{hash_key(_key)}.npz"
+        f"overdamped_v2_{hash(system)}_{hash(time_span)}_{hash_array(initial_conditions)}_{hash(step_config)}{hash_key(_key)}.npz"
     )
 
 
@@ -633,7 +639,7 @@ def _solve_ensemble_overdamped_path[S: System](
     _key: jax.Array | None = None,
 ) -> Path:
     return Path(
-        f"overdamped_ensemble_{hash(system)}_{hash(time_span)}_{n_samples}_{energy_range[0]}_{energy_range[1]}_{hash(step_config)}{hash_key(_key)}.npz"
+        f"overdamped_ensemble_v2_{hash(system)}_{hash(time_span)}_{n_samples}_{energy_range[0]}_{energy_range[1]}_{hash(step_config)}{hash_key(_key)}.npz"
     )
 
 
@@ -657,23 +663,17 @@ def solve_ensemble_overdamped[S: System](
     each step and is much faster.
     """
     _key = _get_key(_key)
-    simulated_system = system.with_units(
-        _get_overdamped_langevin_units(system)
-    ).as_canonical()
+    # solve_many_overdamped converts to the simulation units once: a system
+    # converted already has no lattice, so its units would lose the force rate
     result = solve_many_overdamped.call_uncached(
-        simulated_system,
-        _convert_time_span(time_span, system.units, simulated_system.units),
-        initial_conditions=get_random_initial_conditions(
-            simulated_system,
-            n_samples,
-            energy_range=_convert_energy_range(
-                energy_range, system.units, simulated_system.units
-            ),
-            _key=_key,
+        system,
+        time_span,
+        initial_conditions=get_random_initial_conditions_ext(
+            system, n_samples, energy_range=energy_range, _key=_key
         ),
         step_config=step_config,
         _key=_key,
-    ).with_units(system.units)
+    )
 
     return LangevinSimulationResult(
         times=result.times,

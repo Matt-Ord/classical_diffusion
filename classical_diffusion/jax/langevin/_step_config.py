@@ -99,7 +99,9 @@ class FixedStep(StepConfig):
     """Fixed time steps of step_size, in the natural units of the simulation.
 
     The natural unit of time is 1 / nu_0, where nu_0 is the larger of the
-    friction and the force rate F_max / sqrt(m k_B T). The step is reduced so
+    friction and the force rate F_max / sqrt(m k_B T), or for the overdamped
+    equation the larger of the friction and the rate at which a well relaxes,
+    F_max^2 / (m k_B T gamma). The step is reduced so
     that it divides the spacing of the output times. Since no step is rejected,
     the noise is sampled independently for each step, which is much faster
     than the Brownian tree needed for adaptive steps. The step must be small
