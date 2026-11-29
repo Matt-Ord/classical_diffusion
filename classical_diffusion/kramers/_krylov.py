@@ -1,4 +1,4 @@
-# cspell: ignore Gragg orthogonalizing REORTHOGONALIZE orthogonalize vdot Golub Kahan bidiagonalization bidiagonal jitted argnums fori
+# cspell: ignore Gragg orthogonalizing _REORTHOGONALIZE orthogonalize vdot Golub Kahan bidiagonalization bidiagonal jitted argnums fori
 """The Krylov methods of the classical solvers: a correlation [u, f(A) u] as a modal sum, the spaces of the time steps, and Ritz pairs.
 
 The Kramers operator in its real form is J-symmetric, L^T = J L J for J the
@@ -32,7 +32,7 @@ _AGREEMENTS = 2
 """The successive blocks over which a modal sum must agree: a slow mode of small weight can leave one block unchanged before the method finds it."""
 INVARIANT = 1e-13
 """The norm of the next Krylov vector, relative to the projected operator, below which the Krylov space is invariant and the modes exact."""
-REORTHOGONALIZE = 0.7
+_REORTHOGONALIZE = 0.7
 """The fraction of |w| left after Gram-Schmidt below which it is done a second time (Daniel, Gragg, Kaufman and Stewart 1976)."""
 
 
@@ -68,7 +68,7 @@ class _Arnoldi:
             before = float(np.linalg.norm(w))
             overlap = basis.conj() @ w
             w -= overlap @ basis
-            if np.linalg.norm(w) < REORTHOGONALIZE * before:
+            if np.linalg.norm(w) < _REORTHOGONALIZE * before:
                 again = basis.conj() @ w
                 w -= again @ basis
                 overlap += again
@@ -95,7 +95,7 @@ def orthogonalize(
     def again(c: tuple) -> jax.Array:
         w, _, before, passes = c
         return (passes == 0) | (
-            (passes == 1) & (jnp.linalg.norm(w) < REORTHOGONALIZE * before)
+            (passes == 1) & (jnp.linalg.norm(w) < _REORTHOGONALIZE * before)
         )
 
     def body(c: tuple) -> tuple:
@@ -265,7 +265,7 @@ class _GolubKahan:
         stacked = np.array(basis)
         before = float(np.linalg.norm(w))
         w -= (stacked.conj() @ w) @ stacked
-        if np.linalg.norm(w) < REORTHOGONALIZE * before:
+        if np.linalg.norm(w) < _REORTHOGONALIZE * before:
             w -= (stacked.conj() @ w) @ stacked
         return w
 

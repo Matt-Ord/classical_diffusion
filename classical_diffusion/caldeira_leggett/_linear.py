@@ -132,7 +132,7 @@ def _halves(x: jax.Array) -> tuple[jax.Array, jax.Array]:
     return x[..., :n], x[..., n:]
 
 
-def join(x: jax.Array) -> jax.Array:
+def _join(x: jax.Array) -> jax.Array:
     """Get the complex matrices of their split parts (`split`)."""
     real, imaginary = _halves(x)
     return real + 1j * imaginary
@@ -209,7 +209,7 @@ def to_eigen(eigen: EigenLiouvillian, x: jax.Array) -> jax.Array:
     return eigen.ket_inverse @ x @ eigen.bra_inverse_dagger
 
 
-def from_eigen(eigen: EigenLiouvillian, y: jax.Array) -> jax.Array:
+def _from_eigen(eigen: EigenLiouvillian, y: jax.Array) -> jax.Array:
     """Get X = A Y B^dagger."""
     return eigen.ket_vectors @ y @ eigen.bra_vectors_dagger
 
@@ -217,7 +217,7 @@ def from_eigen(eigen: EigenLiouvillian, y: jax.Array) -> jax.Array:
 @jax.jit
 def apply_eigen(eigen: EigenLiouvillian, y: jax.Array, shift: jax.Array) -> jax.Array:
     """Apply L - shift to a complex state in the eigenvectors (`apply_split`)."""
-    return join(apply_split(eigen, split(y), shift))
+    return _join(apply_split(eigen, split(y), shift))
 
 
 _STAGNATION = 100
@@ -448,9 +448,9 @@ def solve(
     y, _, reached = _solve(
         eigen, split(to_eigen(eigen, rhs)), config.linear_rtol, start
     )
-    y = join(y)
+    y = _join(y)
     check(reached, config.linear_rtol)
-    return from_eigen(eigen, y)
+    return _from_eigen(eigen, y)
 
 
 def gmres(

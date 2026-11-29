@@ -410,7 +410,7 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
     *,
     max_steps: int,
 ) -> tuple[jax.Array, ...]:
-    """Run the recurrence of `get_transfer` on the device until its value agrees over _AGREEMENTS blocks, the space is invariant, or max_steps; get the scale, steps, whether it is invariant or agreed, the value and the tolerance reached."""
+    """Run the recurrence of `_get_transfer` on the device until its value agrees over _AGREEMENTS blocks, the space is invariant, or max_steps; get the scale, steps, whether it is invariant or agreed, the value and the tolerance reached."""
     measurement /= (eigen.rates - shift).conj()
     scale = jnp.vdot(measurement, start)
 
@@ -473,7 +473,7 @@ def _transfer_loop(  # ruff:ignore[too-many-arguments]
     )
 
 
-def get_transfer(
+def _get_transfer(
     eigen: EigenLiouvillian,
     start: jax.Array,
     measurement: jax.Array,
@@ -527,7 +527,7 @@ def get_measurement(eigen: EigenLiouvillian, observable: jax.Array) -> jax.Array
 
 
 @dataclass(frozen=True, kw_only=True)
-class Evolution:
+class _Evolution:
     """A measurement of exp(L t) X_0 at the times, and how it was found."""
 
     values: ComplexArray
@@ -751,7 +751,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
     tolerance: float,
     stop: float,
     steady: jax.Array,
-) -> Evolution:
+) -> _Evolution:
     """Get <measurement, exp(L t) (start + steady)> at the times to an absolute tolerance, which is stop relative (`get_reduced_evolution`), for steady a zero mode of L.
 
     The blocks of the recurrence and the screen between evaluations run on
@@ -781,7 +781,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
     )
     plateau, first = (complex(x) for x in jax.device_get((initial, scale)))
     accuracy = _TRANSFER_TOL * tolerance / s
-    reference, transfer_applications = get_transfer(
+    reference, transfer_applications = _get_transfer(
         eigen, start, measurement, s, accuracy
     )
     if plateau != 0:
@@ -792,7 +792,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
         # rest, and for H on Cu(111) in 2D at 1 |G| over 1.8 ns the transform
         # came out 3e-4 / s wrong, so that F_m never agreed with it.
         residual = apply_eigen(eigen, steady, jnp.asarray(0j))
-        drift, applications = get_transfer(
+        drift, applications = _get_transfer(
             eigen, residual, measurement, s, accuracy * s
         )
         reference += drift / s
@@ -823,7 +823,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
             exact = _get_exact_values(
                 recurrence.alpha, recurrence.coupling, steps, times
             )
-            return Evolution(
+            return _Evolution(
                 values=plateau + first * exact,
                 applications={"lanczos": 2 * steps, "transfer": transfer_applications},
             )
@@ -857,7 +857,7 @@ def _evolve(  # ruff:ignore[too-many-arguments, too-many-positional-arguments, t
         )
         if jax.device_get(done):
             _warn("The evolution", float(_get_reached(progress)), tolerance)
-            return Evolution(
+            return _Evolution(
                 values=plateau + np.asarray(values[: len(times)]),
                 applications={
                     "lanczos": 2 * steps,
@@ -924,7 +924,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
     *,
     config: EvolutionConfig,
     steady_state: jax.Array | None = None,
-) -> Evolution:
+) -> _Evolution:
     """Get <O, exp(L t) initial> = sum(conj(O) * X(t)) at the times (from zero), by two-sided Lanczos (Pade via Lanczos, PVL).
 
     L is given in the eigenvectors of K (`get_eigen_liouvillian`), and
@@ -943,7 +943,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
     - F_m at the times changes by less than it over each of two blocks of
       _BLOCK steps. This resolves the transient, which converges first.
     - The Laplace transform of F_m at s = 1 / span agrees with the
-      transform found directly (`get_transfer`) to within it / s. A slow
+      transform found directly (`_get_transfer`) to within it / s. A slow
       mode that the recurrence has not found yet leaves F_m unchanged from
       block to block, but not its transform: one of weight c and rate up to
       1 / span changes it by about c span. For hydrogen on Cu(111) in 2D at
@@ -1001,7 +1001,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
     )
     first, size = complex(first), float(size)
     if times.max(initial=0.0) <= 0:
-        return Evolution(
+        return _Evolution(
             values=np.full(len(times), first),
             applications={"lanczos": 0, "transfer": 0},
         )
@@ -1025,7 +1025,7 @@ def get_reduced_evolution(  # ruff:ignore[too-many-arguments]
     except _BreakdownError as error:
         msg = "The measurement is orthogonal to the start, also when split"
         raise RuntimeError(msg) from error
-    return Evolution(
+    return _Evolution(
         values=both.values - alone.values,
         applications={
             key: both.applications[key] + alone.applications[key]

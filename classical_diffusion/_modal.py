@@ -9,7 +9,7 @@ import numpy as np
 if TYPE_CHECKING:
     from classical_diffusion._results import ComplexArray, FloatArray
 
-type BoolArray = np.ndarray[Any, np.dtype[np.bool_]]
+type _BoolArray = np.ndarray[Any, np.dtype[np.bool_]]
 
 _CHUNK = 2**22
 """The most entries of exp(lambda_j t) evaluated at once."""
@@ -35,7 +35,7 @@ class ModalSum:
     """lambda_j."""
     residues: ComplexArray
     """r_j, with sum_j r_j = C(0)."""
-    stable: BoolArray
+    stable: _BoolArray
     """Whether each pole is kept (`of`)."""
 
     @staticmethod

@@ -7,8 +7,8 @@ import jax.numpy as jnp
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MIN_SPLIT_POINTS = 4
-MIN_VARIANCE = 1e-15
+_MIN_SPLIT_POINTS = 4
+_MIN_VARIANCE = 1e-15
 
 
 def _identity(u: jax.Array) -> jax.Array:
@@ -62,7 +62,7 @@ def get_trajectory_breakpoints(
         base_ssr = s2 - 2 * base_mu * s1 + n_seg * base_mu**2
         base_var = base_ssr / jnp.maximum(n_seg, 1)
 
-        can_split = (n_seg > MIN_SPLIT_POINTS) & (base_var > MIN_VARIANCE)
+        can_split = (n_seg > _MIN_SPLIT_POINTS) & (base_var > _MIN_VARIANCE)
 
         # Evaluate all candidate split points k in parallel across length N+1
         k = jnp.arange(n + 1)
@@ -83,7 +83,7 @@ def get_trajectory_breakpoints(
             + k_right_len * mu_right**2
         )
 
-        split_vars = jnp.maximum(split_ssr / jnp.maximum(n_seg, 1), MIN_VARIANCE)
+        split_vars = jnp.maximum(split_ssr / jnp.maximum(n_seg, 1), _MIN_VARIANCE)
         delta_sic = n_seg * jnp.log(base_var / split_vars) - jnp.log(
             jnp.maximum(n_seg, 1)
         )

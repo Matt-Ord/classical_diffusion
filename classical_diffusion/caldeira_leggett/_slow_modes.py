@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Mode:
+class _Mode:
     """An eigenvalue lambda of L and its weight in a measurement of exp(L t) X_0."""
 
     rate: complex
@@ -449,7 +449,7 @@ class _Search:
             # steady state: search on in what is left of X_0, if anything
             self.expand(self.start, scale=self.norm)
 
-    def modes(self, rtol: float) -> list[Mode]:
+    def modes(self, rtol: float) -> list[_Mode]:
         """Get the modes from the Schur form, slowest first, with their amplitudes from coefficients to rtol of |X_0|.
 
         Each eigenvector is only accurate to its residual, |r| ~ mode_rtol |lambda|,
@@ -476,7 +476,7 @@ class _Search:
             )
             self.coefficient_applications += applications
             remainder -= coefficient * vector
-            modes.append(Mode(rate=complex(rates[j]), amplitude=amplitude))
+            modes.append(_Mode(rate=complex(rates[j]), amplitude=amplitude))
         return modes[::-1]
 
 
@@ -487,7 +487,7 @@ def find_slow_modes(
     selection: Selection,
     *,
     config: EvolutionConfig,
-) -> tuple[list[Mode], dict[str, int]]:
+) -> tuple[list[_Mode], dict[str, int]]:
     """Get the slowest modes of <measurement, exp(L t) start>, slowest first, by Jacobi-Davidson (`_search`), and the applications of L to find them and their coefficients.
 
     The coefficients are one bordered solve per mode (`_get_amplitude`),

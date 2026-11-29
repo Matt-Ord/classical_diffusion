@@ -71,16 +71,18 @@ _GROW = 1.3
 
 
 @dataclass(frozen=True, kw_only=True)
-class Basis:
+class _Basis:
     """The Hermite functions up to a total order, and the plane waves up to a radius."""
 
     max_order: int
     radius: float
 
-    def grow_order(self) -> Basis:
-        return Basis(max_order=int(np.ceil(self.max_order * _GROW)), radius=self.radius)
+    def grow_order(self) -> _Basis:
+        return _Basis(
+            max_order=int(np.ceil(self.max_order * _GROW)), radius=self.radius
+        )
 
-    def grow_radius(self, model: Model) -> Basis:
+    def grow_radius(self, model: Model) -> _Basis:
         """Grow the radius by 1.3, or to the next plane waves if that adds none."""
         radius = self.radius * _GROW
         lengths = np.linalg.norm(
@@ -91,12 +93,12 @@ class Basis:
             axis=-1,
         )
         beyond = lengths[lengths > self.radius + 1e-9]
-        return Basis(max_order=self.max_order, radius=max(radius, float(beyond.min())))
+        return _Basis(max_order=self.max_order, radius=max(radius, float(beyond.min())))
 
 
-def get_initial_basis(
+def _get_initial_basis(
     model: Model, delta_k: FloatArray, config: KramersConfig
-) -> Basis:
+) -> _Basis:
     """Get a first guess of the basis which converges the ISF.
 
     The plane waves resolve e^{-V / 2} to config.amplitude_tol, with a margin
@@ -110,13 +112,13 @@ def get_initial_basis(
     vectors = get_plane_waves(model, config.amplitude_tol)
     radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
     margin = 1 + 0.15 * model.friction ** (-1 / 3)
-    return Basis(
+    return _Basis(
         max_order=int(max(30, 12 / np.sqrt(model.friction))),
         radius=max(radius * margin + float(np.linalg.norm(delta_k)), 1.0),
     )
 
 
-def get_initial_diffusion_basis(model: Model, config: KramersConfig) -> Basis:
+def _get_initial_diffusion_basis(model: Model, config: KramersConfig) -> _Basis:
     """Get a first guess of the basis which converges D to config.tol, for a saddle at E_s above the minimum.
 
     D is a quadratic form, so a component of e^{-V / 2} of size e left out
@@ -137,7 +139,7 @@ def get_initial_diffusion_basis(model: Model, config: KramersConfig) -> Basis:
     root = np.sqrt(model.friction)
     vectors = get_plane_waves(model, np.sqrt(config.tol * np.exp(-energy)))
     radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
-    return Basis(
+    return _Basis(
         max_order=int(np.ceil((4.6 + 4.3 * np.sqrt(2 * energy)) / root + 4)),
         radius=max(radius + (0.6 * energy + 0.5) / root, 1.0),
     )
@@ -179,7 +181,7 @@ class _Problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)]:
 
 def _build_problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)](
     model: Model,
-    basis: Basis,
+    basis: _Basis,
     delta_k: FloatArray,
     build: Callable[[Model, IntArray, IntArray, float, FloatArray], O],
 ) -> _Problem[O]:
@@ -200,13 +202,13 @@ def _build_problem[O: (scipy.sparse.csr_array, MatrixFreeOperator)](
 
 def _converge_basis[R](  # ruff:ignore[too-many-arguments]
     model: Model,
-    initial: Basis,
-    compute_new: Callable[[Basis], R],
+    initial: _Basis,
+    compute_new: Callable[[_Basis], R],
     change: Callable[[R, R], float],
     tol: float,
     *,
     max_rounds: int = 12,
-) -> tuple[Basis, R, float]:
+) -> tuple[_Basis, R, float]:
     """Get the result in a basis whose error, bounded by twice its change as the Hermite order and the plane wave radius each grow by 1.3, is below tol, with that bound.
 
     Each grows the basis by at least one Hermite order or plane wave
@@ -221,9 +223,9 @@ def _converge_basis[R](  # ruff:ignore[too-many-arguments]
     RuntimeError
         If the basis does not converge within max_rounds.
     """
-    known = dict[Basis, R]()
+    known = dict[_Basis, R]()
 
-    def compute(basis: Basis) -> R:
+    def compute(basis: _Basis) -> R:
         # A basis grown along one direction only was computed in the last round
         if basis not in known:
             known[basis] = compute_new(basis)
@@ -238,7 +240,7 @@ def _converge_basis[R](  # ruff:ignore[too-many-arguments]
         error = 2 * (d_order + d_radius)
         if error <= tol:
             return basis, result, error
-        basis = Basis(
+        basis = _Basis(
             max_order=by_order.max_order if d_order >= tol / 4 else basis.max_order,
             radius=by_radius.radius if d_radius >= tol / 4 else basis.radius,
         )
@@ -282,7 +284,7 @@ def _get_isf_modes(
     def change(a: ModalSum, b: ModalSum) -> float:
         return float(np.max(np.abs(a.values(times) - b.values(times)), initial=0.0))
 
-    def compute(basis: Basis) -> ModalSum:
+    def compute(basis: _Basis) -> ModalSum:
         problem = _build_problem(model, basis, delta_k, build_real_operator)
         start = problem.start()
         scale = float(start @ start)
@@ -295,7 +297,7 @@ def _get_isf_modes(
         )
 
     _, modes, _ = _converge_basis(
-        model, get_initial_basis(model, delta_k, config), compute, change, config.tol
+        model, _get_initial_basis(model, delta_k, config), compute, change, config.tol
     )
     return modes
 
@@ -312,7 +314,7 @@ def _get_isf(
 
 def _converge_stepped(
     model: Model, delta_k: FloatArray, times: FloatArray, config: KramersConfig
-) -> tuple[Basis, FloatArray]:
+) -> tuple[_Basis, FloatArray]:
     """Get the ISF at the times by time steps (`propagate_form`) in a basis grown until it changes by less than config.tol (`_converge_basis`), with that basis.
 
     The basis is checked on the ISF itself, as in 1D, with no model of the
@@ -320,7 +322,7 @@ def _converge_stepped(
     each direction too.
     """
 
-    def compute(basis: Basis) -> FloatArray:
+    def compute(basis: _Basis) -> FloatArray:
         problem = _build_problem(model, basis, delta_k, build_matrix_free_operator)
         result = propagate_form(
             problem.operator,
@@ -333,7 +335,7 @@ def _converge_stepped(
 
     basis, values, _ = _converge_basis(
         model,
-        get_initial_stepped_basis(model, delta_k, config),
+        _get_initial_stepped_basis(model, delta_k, config),
         compute,
         lambda a, b: float(np.max(np.abs(a - b), initial=0.0)),
         config.tol,
@@ -341,22 +343,22 @@ def _converge_stepped(
     return basis, values
 
 
-def get_initial_stepped_basis(
+def _get_initial_stepped_basis(
     model: Model, delta_k: FloatArray, config: KramersConfig
-) -> Basis:
-    """Get a first guess of the basis for time steps: the Hermite order of `get_initial_diffusion_basis`, and the plane waves which hold e^{-V / 2} to config.tol, and |K| more.
+) -> _Basis:
+    """Get a first guess of the basis for time steps: the Hermite order of `_get_initial_diffusion_basis`, and the plane waves which hold e^{-V / 2} to config.tol, and |K| more.
 
     The basis is checked on the result (`_converge_stepped`), so the guess
     starts small and grows only where it must: the order of D,
     (4.6 + 4.3 p_s) / sqrt(gamma) + 4, rather than the floor of 30 of the
-    sparse 1D solver (`get_initial_basis`), converged the ISF of H and Li
+    sparse 1D solver (`_get_initial_basis`), converged the ISF of H and Li
     on Cu(111) at 10 times their friction in 2D at 160k and 150k unknowns
     rather than 580k and 250k, in 16 s and 17 s rather than 97 s and 51 s.
     """
     vectors = get_plane_waves(model, config.tol)
     radius = float(np.max(np.linalg.norm(vectors @ model.reciprocal, axis=-1)))
-    return Basis(
-        max_order=get_initial_diffusion_basis(model, config).max_order,
+    return _Basis(
+        max_order=_get_initial_diffusion_basis(model, config).max_order,
         radius=max(radius + float(np.linalg.norm(delta_k)), 1.0),
     )
 
@@ -588,7 +590,7 @@ _PANEL_LENGTH = 1.0
 """The longest panel of the integral of the velocity autocorrelation, in units of the transit time of the length unit at the thermal velocity."""
 
 
-def _get_diffusion(model: Model, basis: Basis, direction: FloatArray) -> float:
+def _get_diffusion(model: Model, basis: _Basis, direction: FloatArray) -> float:
     """D = v^T (-L_0)^{-1} v / <w|w>.
 
     In 1D, by one sparse solve, bordered by the null vectors to fix its
@@ -643,7 +645,7 @@ def get_diffusion_constant(
     unit = get_unit_direction(model.n_dim, direction)
     _, diffusion, _ = _converge_basis(
         model,
-        get_initial_diffusion_basis(model, config),
+        _get_initial_diffusion_basis(model, config),
         lambda basis: _get_diffusion(model, basis, unit),
         lambda a, b: abs(a - b) / abs(b),
         config.tol,
@@ -706,7 +708,7 @@ def solve_rms(
         scale = np.maximum(np.abs(b), 1e-300)
         return float(np.max(np.abs(a - b)[1:] / scale[1:]))
 
-    def compute(basis: Basis) -> FloatArray:
+    def compute(basis: _Basis) -> FloatArray:
         zero = np.zeros(model.n_dim)
         if _is_stepped(model):
             stepped = _build_problem(model, basis, zero, build_matrix_free_operator)
@@ -735,7 +737,7 @@ def solve_rms(
 
     _, mean_square, _ = _converge_basis(
         model,
-        get_initial_basis(model, np.zeros(model.n_dim), config),
+        _get_initial_basis(model, np.zeros(model.n_dim), config),
         compute,
         change,
         config.tol,

@@ -73,11 +73,11 @@ class Model:
 
     @property
     def kappa(self) -> IntArray:
-        """The crystal momenta, (n_kappa, n_dim) (`get_kappa`)."""
-        return get_kappa(self.n_periods, self.n_dim)
+        """The crystal momenta, (n_kappa, n_dim) (`_get_kappa`)."""
+        return _get_kappa(self.n_periods, self.n_dim)
 
 
-def get_kappa(n_periods: int, n_dim: int) -> IntArray:
+def _get_kappa(n_periods: int, n_dim: int) -> IntArray:
     """Get the crystal momenta of a cell of n_periods along each axis, (n_kappa, n_dim), each in the range closest to zero.
 
     They are in the order of their flat index, the C order of kappa mod n_periods.
@@ -97,7 +97,7 @@ needs 10,411 already in the first guess of the cutoff, which took over
 """
 
 
-def get_reciprocal_vectors(reciprocal: FloatArray, radius: float) -> IntArray:
+def _get_reciprocal_vectors(reciprocal: FloatArray, radius: float) -> IntArray:
     """Get the integer vectors G of every reciprocal lattice vector with |G @ reciprocal| up to radius.
 
     Raises
@@ -144,7 +144,7 @@ def get_couplings(reciprocal: FloatArray) -> Terms:
     the momentum along q, and for small displacements the friction acts
     through W = sum_j w_j n_j n_j^T, with n_j = q_j / |q_j|. It is isotropic
     when W is the identity. Each direction also adds an error in the friction
-    which grows as |q_j|^2 (`get_friction_error`), so among the weights
+    which grows as |q_j|^2 (`_get_friction_error`), so among the weights
     w_j >= 0 with W = 1 those of least sum_j w_j |q_j|^2 are chosen, a linear
     program over the reciprocal lattice vectors up to a radius, which is
     increased until the program has a solution. This gives the
@@ -190,7 +190,7 @@ def get_couplings(reciprocal: FloatArray) -> Terms:
     )
 
 
-def get_friction_error(q: float) -> float:
+def _get_friction_error(q: float) -> float:
     """Get the relative error in the friction from a Lindblad operator e^{i q x}.
 
     The operators e^{+-i q x} / q are a periodic stand-in for the coupling to
@@ -202,7 +202,7 @@ def get_friction_error(q: float) -> float:
     return float(1 - 2 * (1 - np.cos(q)) / q**2)
 
 
-def get_period_count(
+def _get_period_count(
     reciprocal: FloatArray,
     couplings: Terms,
     friction_tol: float,
@@ -211,13 +211,13 @@ def get_period_count(
 
     With n periods in the cell, the Lindblad operators have the wavevectors
     q = c @ reciprocal / n, and the error is that of the longest
-    (`get_friction_error`).
+    (`_get_friction_error`).
     """
     q_max = max(float(np.linalg.norm(c @ reciprocal)) for c, _ in couplings)
     n_periods = 1
     # Below the first zero of the error at q = 2 pi it grows with q
     while q_max / n_periods > np.pi or (
-        get_friction_error(q_max / n_periods) > friction_tol
+        _get_friction_error(q_max / n_periods) > friction_tol
     ):
         n_periods += 1
     return n_periods
@@ -250,7 +250,7 @@ def build_model(
     reciprocal = get_reciprocal(system, length)
     potential = get_potential_terms(system)
     couplings = get_couplings(reciprocal)
-    n_periods = get_period_count(reciprocal, couplings, config.friction_tol)
+    n_periods = _get_period_count(reciprocal, couplings, config.friction_tol)
     saddle_energy, minimum = get_saddle_energy(potential, len(system.lattice_vectors))
     plane_wave_energy = plane_wave_factor * (saddle_energy + cutoff - minimum)
     # Every crystal momentum shares the vectors G, so they reach the kinetic
@@ -258,7 +258,7 @@ def build_model(
     # across the edge of the zone of the cell maps G to G + dG, with dG one of
     # the primitive vectors, so one more is added for every plane wave within
     # the cutoff to stay in the basis after a shift
-    kappa = get_kappa(n_periods, len(reciprocal)) @ (reciprocal / n_periods)
+    kappa = _get_kappa(n_periods, len(reciprocal)) @ (reciprocal / n_periods)
     radius = (
         np.sqrt(2 * plane_wave_energy)
         + np.linalg.norm(kappa, axis=-1).max()
@@ -271,7 +271,7 @@ def build_model(
         potential=potential,
         friction=system.units.frequency_into(system.gamma, units),
         couplings=couplings,
-        reciprocal_vectors=get_reciprocal_vectors(reciprocal, radius),
+        reciprocal_vectors=_get_reciprocal_vectors(reciprocal, radius),
         saddle_energy=saddle_energy,
         cutoff=cutoff,
         plane_wave_factor=plane_wave_factor,

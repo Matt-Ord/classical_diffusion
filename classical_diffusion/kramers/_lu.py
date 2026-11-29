@@ -37,7 +37,7 @@ def on_cpu[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     return wrapped
 
 
-def get_padded_size(size: int) -> int:
+def _get_padded_size(size: int) -> int:
     """Get the size of the arrays of a matrix of this size: the next power of sqrt(2), and at least _SMALLEST.
 
     The jitted programs are compiled once for each size (0.25 s each for the
@@ -54,7 +54,7 @@ _SMALLEST = 4096
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True, kw_only=True)
 class SparseFactor:
-    """The LU factor of a matrix padded by the identity to its padded size (`get_padded_size`)."""
+    """The LU factor of a matrix padded by the identity to its padded size (`_get_padded_size`)."""
 
     token: jax.Array
     """The handle of sparsax to the factor."""
@@ -83,7 +83,7 @@ def factorize(matrix: scipy.sparse.sparray) -> SparseFactor:
     """
     coo = scipy.sparse.coo_array(matrix)
     n = coo.shape[0]
-    size = get_padded_size(n)
+    size = _get_padded_size(n)
     extra = np.arange(n, size)
     count = len(coo.data) + len(extra)
     padding = 2 ** int(np.ceil(np.log2(count))) - count

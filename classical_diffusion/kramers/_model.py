@@ -86,14 +86,14 @@ def get_rows(array: IntArray) -> list[tuple[int, ...]]:
     return [tuple(row) for row in array.tolist()]
 
 
-def get_box_vectors(n_max: int, n_dim: int) -> IntArray:
+def _get_box_vectors(n_max: int, n_dim: int) -> IntArray:
     """Get every integer vector with components in [-n_max, n_max], (n, n_dim)."""
     return np.array(
         list(itertools.product(range(-n_max, n_max + 1), repeat=n_dim)), dtype=np.int64
     ).reshape(-1, n_dim)
 
 
-def get_grid_function(
+def _get_grid_function(
     model: Model, n_grid: int, f: Callable[[FloatArray], FloatArray]
 ) -> ComplexArray:
     """Get the Fourier coefficients c_G, G in [-n_grid / 2, n_grid / 2)^d, of f(V(u)) for u on a grid of the unit cell, by FFT."""
@@ -109,15 +109,15 @@ def get_fourier_coefficients(
     n_grid: int,
 ) -> ComplexArray:
     """Get the Fourier coefficients of f(V(x)) at the integer vectors (in the order given), from a grid of n_grid points along each axis."""
-    coefficients = get_grid_function(model, n_grid, f)
+    coefficients = _get_grid_function(model, n_grid, f)
     return coefficients[tuple(np.mod(vectors, n_grid).T)]
 
 
 def _get_amplitude_spectrum(model: Model, n_max: int) -> tuple[IntArray, FloatArray]:
     """Get the integer vectors of the box [-n_max, n_max]^d and |w_G| / |w| of the equilibrium amplitude w = e^{-V / 2} there."""
     n_grid = 4 * n_max + 4
-    vectors = get_box_vectors(n_max, model.n_dim)
-    full = get_grid_function(model, n_grid, lambda v: np.exp(-v / 2))
+    vectors = _get_box_vectors(n_max, model.n_dim)
+    full = _get_grid_function(model, n_grid, lambda v: np.exp(-v / 2))
     norm = np.sqrt(np.sum(np.abs(full) ** 2))
     return vectors, np.abs(full[tuple(np.mod(vectors, n_grid).T)]) / norm
 

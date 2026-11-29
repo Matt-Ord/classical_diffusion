@@ -9,7 +9,7 @@ import jax.numpy as jnp
 
 from classical_diffusion.util import stable_hash
 
-type LevyArea = type[
+type _LevyArea = type[
     dfx.BrownianIncrement | dfx.SpaceTimeLevyArea | dfx.SpaceTimeTimeLevyArea
 ]
 
@@ -29,7 +29,7 @@ class StepConfig(ABC):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         """Get the Brownian path driving a solve, up to the last of the output times."""
 
@@ -76,7 +76,7 @@ class Adaptive(StepConfig):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         return dfx.VirtualBrownianTree(
             t0=0, t1=times[-1], tol=1e-4, shape=shape, key=key, levy_area=levy_area
@@ -124,7 +124,7 @@ class FixedStep(StepConfig):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         # Steps are never rejected, so the increments need not be consistent
         return dfx.UnsafeBrownianPath(shape=shape, key=key, levy_area=levy_area)

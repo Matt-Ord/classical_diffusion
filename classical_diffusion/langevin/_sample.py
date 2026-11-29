@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from classical_diffusion.langevin import CanonicalSystem
 
 
-SAMPLE_REGION = 10
+_SAMPLE_REGION = 10
 
 
 @jax.jit(static_argnames=("n_samples",))
@@ -42,8 +42,8 @@ def _sample_initial_conditions(
             key, _x, _p, _ = state
             key, kx, ku, kp = jax.random.split(key, 4)
 
-            # Draw position candidate from full continuous space q(x) ~ N(0, SAMPLE_REGION^2 * I)
-            x_candidate = jax.random.normal(kx, shape=(system.n_dim,)) * SAMPLE_REGION
+            # Draw position candidate from full continuous space q(x) ~ N(0, _SAMPLE_REGION^2 * I)
+            x_candidate = jax.random.normal(kx, shape=(system.n_dim,)) * _SAMPLE_REGION
             v = potential_fn(*x_candidate, *system.params)
 
             p_candidate = jax.random.normal(kp, (system.n_dim,)) * p_std

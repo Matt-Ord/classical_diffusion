@@ -34,7 +34,7 @@ class Bands:
     """The plane wave coefficients of each band, (n_kappa, n_plane_waves, n_bands)."""
 
 
-def get_kappa_index(model: Model, n: IntArray) -> IntArray:
+def _get_kappa_index(model: Model, n: IntArray) -> IntArray:
     """Get the flat index of the crystal momentum of each integer vector n."""
     shape = (model.n_periods,) * model.n_dim
     return np.ravel_multi_index(tuple(np.mod(n, model.n_periods).T), shape)
@@ -42,7 +42,7 @@ def get_kappa_index(model: Model, n: IntArray) -> IntArray:
 
 def get_shifted_kappa(model: Model, shift: IntVector) -> IntArray:
     """Get the flat index of kappa + shift, for each kappa."""
-    return get_kappa_index(model, model.kappa + np.asarray(shift))
+    return _get_kappa_index(model, model.kappa + np.asarray(shift))
 
 
 def _get_wavevectors(model: Model) -> FloatArray:
@@ -64,7 +64,7 @@ def get_energies(model: Model) -> FloatArray:
     return np.array([scipy.linalg.eigvalsh(h) for h in _get_hamiltonians(model)])
 
 
-def get_band_count(model: Model, energies: FloatArray, cutoff: float) -> int:
+def _get_band_count(model: Model, energies: FloatArray, cutoff: float) -> int:
     """Get the number of bands whose lowest energy, over the crystal momenta, is within the cutoff of the higher of the ground state and the saddle energy.
 
     Diffusion is carried by the states near the saddle, which a particle
@@ -78,7 +78,7 @@ def get_band_count(model: Model, energies: FloatArray, cutoff: float) -> int:
 
 
 def get_bands(model: Model, energies: FloatArray | None = None) -> Bands:
-    """Diagonalize the Hamiltonian at each crystal momentum of the cell, and keep the bands within model.cutoff (`get_band_count`).
+    """Diagonalize the Hamiltonian at each crystal momentum of the cell, and keep the bands within model.cutoff (`_get_band_count`).
 
     The cutoff is chosen from the weight the steady state and each sector
     leave in the highest bands (`_caldeira_leggett._get_basis`). The plane
@@ -89,7 +89,7 @@ def get_bands(model: Model, energies: FloatArray | None = None) -> Bands:
     """
     if energies is None:
         energies = get_energies(model)
-    n_bands = get_band_count(model, energies, model.cutoff)
+    n_bands = _get_band_count(model, energies, model.cutoff)
     kept = [
         scipy.linalg.eigh(h, subset_by_index=(0, n_bands - 1))
         for h in _get_hamiltonians(model)
@@ -101,9 +101,9 @@ def get_bands(model: Model, energies: FloatArray | None = None) -> Bands:
 
 def get_next_cutoff(model: Model, energies: FloatArray, cutoff: float) -> float:
     """Get the cutoff raised, if it keeps no more bands than model.cutoff, to just keep one more."""
-    n_bands = get_band_count(model, energies, model.cutoff)
+    n_bands = _get_band_count(model, energies, model.cutoff)
     if (
-        get_band_count(model, energies, cutoff) > n_bands
+        _get_band_count(model, energies, cutoff) > n_bands
         or n_bands >= energies.shape[1]
     ):
         return cutoff

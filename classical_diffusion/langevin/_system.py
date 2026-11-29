@@ -748,6 +748,6 @@ def get_diffusion_time(system: System, characteristic_length: float) -> float:
     return np.sqrt(system.m * characteristic_length**2 / system.kbt)
 
 
-def get_characteristic_periodic_mass(system: CosineSystem1D) -> float:
+def _get_characteristic_periodic_mass(system: CosineSystem1D) -> float:
     """Return the characteristic mass of a periodic system, kT delta_x^2 / gamma^2."""
     return system.kbt * system.delta_x**2 / system.gamma**2

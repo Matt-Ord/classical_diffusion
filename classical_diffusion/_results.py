@@ -135,7 +135,7 @@ def get_unit_direction(n_dim: int, direction: tuple[float, ...] | None) -> Float
 
 
 @dataclass(frozen=True, kw_only=True)
-class FoldedTimes:
+class _FoldedTimes:
     """Any real times, in any order, as the magnitudes |t| to evolve to, unique and increasing from zero."""
 
     times: FloatArray
@@ -155,8 +155,8 @@ class FoldedTimes:
         return np.where(self.times < 0, np.conj(out), out)
 
 
-def fold_times(times: FloatArray) -> FoldedTimes:
-    """Fold any real times onto the magnitudes from zero (`FoldedTimes`).
+def fold_times(times: FloatArray) -> _FoldedTimes:
+    """Fold any real times onto the magnitudes from zero (`_FoldedTimes`).
 
     For times which increase from zero the magnitudes are the times themselves.
 
@@ -172,4 +172,4 @@ def fold_times(times: FloatArray) -> FoldedTimes:
     magnitudes, index = np.unique(
         np.abs(np.concatenate([[0.0], times])), return_inverse=True
     )
-    return FoldedTimes(times=times, magnitudes=magnitudes, index=index[1:])
+    return _FoldedTimes(times=times, magnitudes=magnitudes, index=index[1:])

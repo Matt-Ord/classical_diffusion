@@ -532,7 +532,7 @@ def _steps(  # ruff:ignore[too-many-arguments]
 
 
 @dataclass(frozen=True, kw_only=True)
-class Propagation:
+class _Propagation:
     """Measurements at each time, with the number of applications of L they took."""
 
     values: FloatArray
@@ -548,7 +548,7 @@ def propagate_form(  # ruff:ignore[too-many-arguments]
     *,
     tol: float,
     m: int = 30,
-) -> Propagation:
+) -> _Propagation:
     """Get u^T J e^{L t} u at the times, stepping only to t / 2.
 
     L is J-symmetric, L^T = J L J, so e^{L t} = e^{L t / 2} J e^{L^T t / 2} J
@@ -563,7 +563,7 @@ def propagate_form(  # ruff:ignore[too-many-arguments]
         out[i] = start @ (parity * start)
         i += 1
     if i == len(half):
-        return Propagation(values=out, n_applications=0)
+        return _Propagation(values=out, n_applications=0)
     for t, length, step, augmented, _ in _steps(
         operator, start, float(half[-1]), tol=tol / 2, m=m, extra=0
     ):
@@ -579,7 +579,7 @@ def propagate_form(  # ruff:ignore[too-many-arguments]
         if len(coefficients):
             out[i:end] = _get_forms(step, coefficients, device_parity)
         i = end
-    return Propagation(values=out, n_applications=count)
+    return _Propagation(values=out, n_applications=count)
 
 
 @_x64

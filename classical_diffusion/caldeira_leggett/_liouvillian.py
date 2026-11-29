@@ -108,7 +108,7 @@ def _lamb_amplitude(omega: FloatArray) -> ComplexArray:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Couplings:
+class _Couplings:
     """The operators sqrt(4 lambda w) e^{i q x} / (2 |q|) of each Lindblad operator, in the basis of the bands."""
 
     matrices: ComplexArray
@@ -137,7 +137,7 @@ def _diagonal(energies: FloatArray) -> FloatArray:
     return energies[..., None] * np.eye(energies.shape[-1])
 
 
-def get_couplings(model: Model, bands: Bands) -> Couplings:
+def get_couplings(model: Model, bands: Bands) -> _Couplings:
     """Get the couplings of the pair of Lindblad operators e^{+-i q x} of each direction of the model."""
     matrices, targets = [], []
     for direction, weight in model.couplings:
@@ -147,10 +147,10 @@ def get_couplings(model: Model, bands: Bands) -> Couplings:
             prefactor = np.sqrt(4 * model.friction * weight) / (2 * np.linalg.norm(q))
             matrices.append(prefactor * get_shift_operator(model, bands, c))
             targets.append(get_shifted_kappa(model, c))
-    return Couplings(matrices=np.array(matrices), targets=np.array(targets))
+    return _Couplings(matrices=np.array(matrices), targets=np.array(targets))
 
 
-def get_operators(energies: FloatArray, couplings: Couplings) -> Operators:
+def get_operators(energies: FloatArray, couplings: _Couplings) -> Operators:
     """Build the Lindblad operators and effective Hamiltonian of bands of the given energies.
 
     The periodic Caldeira-Leggett operators couple to e^{+-i q x} in place of
@@ -176,14 +176,14 @@ def get_operators(energies: FloatArray, couplings: Couplings) -> Operators:
     )
 
 
-def _get_omega(energies: FloatArray, couplings: Couplings) -> FloatArray:
+def _get_omega(energies: FloatArray, couplings: _Couplings) -> FloatArray:
     """Get E_b - E_a for each coupling, b at its target and a at its source."""
     return energies[couplings.targets][..., :, None] - energies[:, None, :]
 
 
 def _build_operators(
     energies: FloatArray,
-    couplings: Couplings,
+    couplings: _Couplings,
     bath: FloatArray,
     lamb_amplitude: ComplexArray,
 ) -> Operators:
@@ -198,7 +198,7 @@ def _build_operators(
 
 
 def get_offset_operators(
-    model: Model, bands: Bands, couplings: Couplings, offset: FloatArray
+    model: Model, bands: Bands, couplings: _Couplings, offset: FloatArray
 ) -> Operators:
     """Get the operators e^{-i theta x} O e^{i theta x}, in the basis of the bands.
 
@@ -220,7 +220,7 @@ def get_offset_operators(
     w_target = w[couplings.targets]
     operators = get_operators(
         offset_energies,
-        Couplings(
+        _Couplings(
             matrices=_dagger(w_target) @ couplings.matrices @ w,
             targets=couplings.targets,
         ),
@@ -235,7 +235,7 @@ def get_offset_operators(
 def _get_perturbed_function(
     function: Callable[[FloatArray], FloatArray | ComplexArray],
     f: FloatArray | ComplexArray,
-    couplings: Couplings,
+    couplings: _Couplings,
     energies: FloatArray,
     velocity: ComplexArray,
 ) -> ComplexArray:
@@ -283,7 +283,7 @@ def _get_perturbed_function(
 
 def get_twist_derivative(
     energies: FloatArray,
-    couplings: Couplings,
+    couplings: _Couplings,
     velocity: ComplexArray,
 ) -> tuple[Operators, Operators]:
     """Get the operators (`get_operators`) and their derivative with the offset of the grid along a direction, of velocity v.
@@ -356,7 +356,7 @@ def get_liouvillian(
 @jax.jit
 def apply_liouvillian(liouvillian: Liouvillian, x: jax.Array) -> jax.Array:
     """Apply the Liouvillian to the state x."""
-    return add_jumps(
+    return _add_jumps(
         -1j
         * (liouvillian.hamiltonian_ket @ x - x @ liouvillian.hamiltonian_bra_dagger),
         x,
@@ -364,7 +364,7 @@ def apply_liouvillian(liouvillian: Liouvillian, x: jax.Array) -> jax.Array:
     )
 
 
-def add_jumps(
+def _add_jumps(
     out: jax.Array,
     x: jax.Array,
     jumps: tuple[jax.Array, jax.Array, jax.Array],

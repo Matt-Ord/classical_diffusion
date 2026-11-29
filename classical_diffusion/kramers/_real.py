@@ -118,7 +118,7 @@ def _on_indices(
 
 
 @functools.cache
-def get_momentum_overlaps(
+def _get_momentum_overlaps(
     max_order: int, width: float
 ) -> tuple[FloatArray, FloatArray]:
     """Get the components of psi_0 and p psi_0 on the Hermite functions of the width, psi_0^2 the Maxwellian.
@@ -242,7 +242,7 @@ def is_even(model: Model) -> bool:
 
     Otherwise its real form is the doubled one of `build_real_operator`, and
     every state in it is a complex state x stored as (Re x, Im x)
-    (`to_real`).
+    (`_to_real`).
     """
     return all(
         abs(complex(v).imag) <= 1e-14 * max(abs(complex(v)), 1e-300)
@@ -250,7 +250,7 @@ def is_even(model: Model) -> bool:
     )
 
 
-def to_real(x: np.ndarray, *, even: bool) -> np.ndarray:
+def _to_real(x: np.ndarray, *, even: bool) -> np.ndarray:
     """Get a complex state in the real form: its real part if the potential is even, or (Re x, Im x) in the doubled space."""
     return x.real if even else np.concatenate([x.real, x.imag])
 
@@ -267,10 +267,10 @@ def get_start(
     (or e_j); in narrower ones psi_0 spreads over the even orders. The
     amplitude w = e^{-V / 2} on the plane waves is real for an even
     potential, and the state is then real; otherwise it is complex and the
-    state is in the doubled real form (`to_real`).
+    state is in the doubled real form (`_to_real`).
     """
     max_order = int(indices.sum(axis=1).max())
-    even, odd = get_momentum_overlaps(max_order, width)
+    even, odd = _get_momentum_overlaps(max_order, width)
     n_dim = indices.shape[1]
     phase = (1j ** -indices.sum(axis=1)).astype(complex)
     coefficient = np.zeros(len(indices), dtype=complex)
@@ -286,4 +286,4 @@ def get_start(
         coefficient *= 1j
     amplitude = np.asarray(amplitude)
     even = not np.iscomplexobj(amplitude) or not np.any(amplitude.imag)
-    return to_real(np.kron(coefficient.real, amplitude), even=bool(even))
+    return _to_real(np.kron(coefficient.real, amplitude), even=bool(even))
