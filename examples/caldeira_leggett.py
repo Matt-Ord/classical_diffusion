@@ -10,6 +10,7 @@ from classical_diffusion import caldeira_leggett, kramers
 from classical_diffusion.analysis import get_isf, get_mean_square, plot_isf
 from classical_diffusion.langevin import (
     HYDROGEN_COPPER_SYSTEM_1D,
+    LITHIUM_COPPER_SYSTEM_1D,
     SODIUM_COPPER_SYSTEM_1D,
     CosineSystem1D,
     FixedStep,
@@ -87,15 +88,26 @@ def _plot_msd(system: CosineSystem1D, name: str) -> None:
 
 
 def _plot_tunnelling_diffusion() -> None:
-    """Plot the quantum and classical D of a particle in the potential of H on Cu(111) as its mass grows, at the same temperature and friction.
+    """Plot the quantum and classical D of a particle in the potential of H on Cu(111), at its temperature, as its mass grows, at the friction of Li on Cu(111).
 
     The quantum D (Caldeira-Leggett) tends to the classical one (Kramers) as
     the mass grows, and exceeds it for light particles, which tunnel through
-    the barrier and have a zero point energy in the well.
+    the barrier and have a zero point energy in the well. The friction of H
+    on Cu(111) itself is above 0.4 k_B T / hbar, where the universal
+    Lindblad equation overestimates D (`caldeira_leggett.get_diffusion_constant`).
     """
     hydrogen = HYDROGEN_COPPER_SYSTEM_1D
     factors = np.geomspace(1, 32, 6)
-    systems = [_with_mass(hydrogen, factor * hydrogen.m) for factor in factors]
+    systems = [
+        CosineSystem1D(
+            gamma=LITHIUM_COPPER_SYSTEM_1D.gamma,
+            temperature=hydrogen.temperature,
+            m=factor * hydrogen.m,
+            delta_x=hydrogen.delta_x,
+            barrier_energy=hydrogen.barrier_energy,
+        )
+        for factor in factors
+    ]
     quantum = [caldeira_leggett.get_diffusion_constant(s) for s in systems]
     classical = [kramers.get_diffusion_constant(s) for s in systems]
 

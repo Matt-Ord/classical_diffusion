@@ -18,9 +18,9 @@ from classical_diffusion.util import cache_base_path
 
 
 def _plot_isf() -> None:
-    """Plot the ISF at a quarter of the first reciprocal lattice vector, over 20 friction times."""
+    """Plot the ISF at a quarter of the first reciprocal lattice vector, over 5 friction times."""
     system = LITHIUM_COPPER_SYSTEM_1D
-    time_span = TimeSpan(t_end=20 / system.gamma, n_steps=400)
+    time_span = TimeSpan(t_end=5 / system.gamma, n_steps=400)
     delta_k = (0.25 * 2 * np.pi / system.delta_x,)
     trajectories = solve_ensemble(
         system, time_span, n_samples=2000, step_config=FixedStep(step_size=0.05)
