@@ -231,8 +231,19 @@ of Cambridge (2013).
 XENON_PLATINUM_SPACING = 2.775e-10
 """The nearest-neighbor Pt-Pt spacing of Pt(111)."""
 
+XENON_PLATINUM_GAMMA = 5e10
+"""The friction of xenon on Pt(111), eta = 0.05 ps^-1, so 1 / gamma = 20 ps.
+
+The optimum friction of the Langevin simulations of D. Ward, "A study of
+spin-echo lineshapes in helium atom scattering from adsorbates", PhD thesis,
+University of Cambridge (2013), figs. 2.25 to 2.32, fitted to the helium
+spin-echo dephasing rates at 121 K. Frictions of 0.02 to 0.13 ps^-1 bound the
+fit. Ward fitted it together with a cosine potential of 20 meV top to bridge
+amplitude, not the 32 meV activation energy of XENON_PLATINUM_BRIDGE_ENERGY.
+"""
+
 XENON_PLATINUM_SYSTEM_2D = build_2d_triangular(
-    gamma=5e10,
+    gamma=XENON_PLATINUM_GAMMA,
     temperature=121,
     barrier_energy=XENON_PLATINUM_BRIDGE_ENERGY,
     delta_x=XENON_PLATINUM_SPACING,
