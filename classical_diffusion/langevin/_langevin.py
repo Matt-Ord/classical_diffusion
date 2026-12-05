@@ -118,7 +118,16 @@ def _convert_time_span(
 
 
 def _get_max_force(system: System) -> float:
-    """Find max ||F|| numerically using SciPy minimization starting at the origin."""
+    """Find max ||F|| numerically: on a grid of starting points, then by SciPy minimization from the best.
+
+    The origin of the built-in potentials is a stationary point, where ||F||
+    has a local minimum, so a search from the origin alone finds no force.
+    A periodic system is searched over a grid of its unit cell, in the
+    fractional coordinates of its lattice, so the search is well scaled in
+    any units. The objective is normalised by the largest force on the grid,
+    so that the default tolerances of the search apply. A system whose force
+    is unbounded, such as a harmonic one, returns 0.
+    """
     if not system.force_expr or system.potential_expr == 0:
         return 0.0
 
@@ -131,16 +140,30 @@ def _get_max_force(system: System) -> float:
         force,
         modules=[{"DerivativeSafeMod": np.mod}, "numpy"],
     )
+    n_dim = len(system.coordinate_symbols)
+    lattice = getattr(system, "lattice_vectors", None)
+    if lattice is None:
+        return 0.0
+    lattice = np.asarray(lattice, dtype=float)
 
-    def objective(coords: np.ndarray) -> float:
-        # Evaluate force vector and return negative magnitude for minimization
-        f_vec = np.array(force_fn(*coords), dtype=float)
-        return -float(np.linalg.norm(f_vec))
+    def get_force(fractions: np.ndarray) -> float:
+        coords = fractions @ lattice
+        return float(np.linalg.norm(np.array(force_fn(*coords), dtype=float)))
 
-    x0 = np.zeros(len(system.coordinate_symbols))
-    res = scipy.optimize.minimize(objective, x0)
+    n_grid = 16 if n_dim <= 2 else 6  # ruff:ignore[magic-value-comparison]
+    axes = [np.arange(n_grid) / n_grid] * n_dim
+    starts = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, n_dim)
+    on_grid = np.array([get_force(x0) for x0 in starts])
+    force_scale = float(on_grid.max())
+    if force_scale == 0 or not np.isfinite(force_scale):
+        return 0.0
 
-    return float(-res.fun) if res.success else 0.0
+    def objective(fractions: np.ndarray) -> float:
+        # Return negative magnitude for minimization
+        return -get_force(fractions) / force_scale
+
+    result = scipy.optimize.minimize(objective, starts[int(np.argmax(on_grid))])
+    return max(force_scale, -float(result.fun) * force_scale)
 
 
 def _get_langevin_units(system: System) -> UnitSystem:
@@ -522,12 +545,18 @@ def solve_ensemble_ballistic[S: System](
 
 
 def _get_overdamped_langevin_units(system: System) -> UnitSystem:
-    """Units scaled for the overdamped Langevin equation."""
-    # dx = (F(x) / gamma) dt + sqrt(2 kB T / gamma) dW
-    # scale so the noise is of order 1, i.e. sqrt(2 kB T / gamma) * sqrt(dt) ~ 1
-    # so we want gamma approx 1 in the new units
-    characteristic_length = np.sqrt(system.kbt * system.m) / system.gamma
-    characteristic_length = np.sqrt(system.kbt / system.m) / system.gamma
+    """Units scaled for the overdamped Langevin equation, dx = (F(x) / m gamma) dt + sqrt(2 k_B T / m gamma) dW.
+
+    The unit of time is 1 / nu_0, nu_0 the larger of the friction and the
+    rate at which a well relaxes, about F_max^2 / (m k_B T gamma), the square
+    of the force rate of `_get_langevin_units` over the friction: with 1 / gamma
+    alone a step of `FixedStep` was 60 times the relaxation time of a cosine
+    of 3 k_B T at the friction of lithium on Cu(111).
+    """
+    rate_force = _get_max_force(system) / np.sqrt(system.m * system.kbt)
+    rate_force = 0.0 if rate_force == np.inf else float(rate_force)
+    nu_0 = max(system.gamma, rate_force**2 / system.gamma)
+    characteristic_length = np.sqrt(system.kbt / system.m) / nu_0
     return UnitSystem(
         boltzmann=1 / system.temperature,
         atomic_mass=system.units.atomic_mass / system.m,
@@ -634,23 +663,17 @@ def solve_ensemble_overdamped[S: System](
     each step and is much faster.
     """
     _key = _get_key(_key)
-    simulated_system = system.with_units(
-        _get_overdamped_langevin_units(system)
-    ).as_canonical()
+    # solve_many_overdamped converts to the simulation units once: a system
+    # converted already has no lattice, so its units would lose the force rate
     result = solve_many_overdamped.call_uncached(
-        simulated_system,
-        _convert_time_span(time_span, system.units, simulated_system.units),
-        initial_conditions=get_random_initial_conditions(
-            simulated_system,
-            n_samples,
-            energy_range=_convert_energy_range(
-                energy_range, system.units, simulated_system.units
-            ),
-            _key=_key,
+        system,
+        time_span,
+        initial_conditions=get_random_initial_conditions_ext(
+            system, n_samples, energy_range=energy_range, _key=_key
         ),
         step_config=step_config,
         _key=_key,
-    ).with_units(system.units)
+    )
 
     return LangevinSimulationResult(
         times=result.times,

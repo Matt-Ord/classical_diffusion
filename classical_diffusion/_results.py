@@ -1,0 +1,113 @@
+"""The results and time handling shared by the quantum (`caldeira_leggett`) and classical (`kramers`) solvers."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from classical_diffusion.simulation import IsfResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from classical_diffusion.langevin._system import PeriodicSystem
+    from classical_diffusion.simulation import TimeSpan
+    from classical_diffusion.system import UnitSystem
+
+
+@dataclass(frozen=True, kw_only=True)
+class RmsResult:
+    """The mean square displacement <(x(t) - x(0))^2> along a direction."""
+
+    times: np.ndarray[Any, np.dtype[np.float64]]
+    mean_square: np.ndarray[Any, np.dtype[np.float64]]
+    direction: tuple[float, ...]
+    """The unit vector along which x is measured."""
+    units: UnitSystem
+    error: np.ndarray[Any, np.dtype[np.float64]] | None = None
+    """The standard error of the mean square displacement of an ensemble of trajectories, or None for a deterministic solver."""
+
+    @property
+    def rms(self) -> np.ndarray[Any, np.dtype[np.float64]]:
+        """The root mean square displacement."""
+        return np.sqrt(self.mean_square)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SlowModes:
+    """The slowest modes of the ISF of a system at dK, I(t) = sum_j a_j exp(lambda_j t) once the faster modes have decayed."""
+
+    system: PeriodicSystem
+    delta_k: tuple[float, ...]
+    """The scattering wavevector, in the units of the system."""
+    rates: np.ndarray[Any, np.dtype[np.complex128]]
+    """lambda_j, in the units of the system (1 / time), slowest first."""
+    amplitudes: np.ndarray[Any, np.dtype[np.complex128]]
+    """a_j."""
+
+
+def check_mode_count(n_modes: int) -> None:
+    """Check the number of slow modes asked for.
+
+    Raises
+    ------
+    ValueError
+        If n_modes is negative.
+    """
+    if n_modes < 0:
+        msg = f"n_modes must not be negative, got {n_modes}"
+        raise ValueError(msg)
+
+
+def select_modes(
+    rates: np.ndarray[Any, np.dtype[np.complex128]],
+    amplitudes: np.ndarray[Any, np.dtype[np.complex128]],
+    count: int,
+) -> tuple[
+    np.ndarray[Any, np.dtype[np.complex128]], np.ndarray[Any, np.dtype[np.complex128]]
+]:
+    """Get the count slowest modes, slowest first."""
+    order = np.argsort(-rates.real, kind="stable")
+    rates, amplitudes = rates[order], amplitudes[order]
+    return rates[:count], amplitudes[:count]
+
+
+def get_long_time_isf(slow_modes: SlowModes, time_span: TimeSpan) -> IsfResult:
+    """Get the ISF of the slow modes alone, sum_j a_j exp(lambda_j |t|), conjugated at t < 0, at the times in the units of the system.
+
+    It is the ISF once the faster modes have decayed: for the ISF at every
+    time, use `solve_isf`.
+    """
+    magnitudes, unfold = fold_times(time_span.times)
+    isf = np.exp(np.outer(magnitudes, slow_modes.rates)) @ slow_modes.amplitudes
+    return IsfResult(
+        times=time_span.times,
+        isf=unfold(isf, hermitian=True),
+        delta_k=slow_modes.delta_k,
+        units=slow_modes.system.units,
+    )
+
+
+def get_unit_vector_along_direction(
+    n_dim: int, direction: tuple[float, ...] | None
+) -> np.ndarray[Any, np.dtype[np.float64]]:
+    """Get the unit vector along a direction, by default the first axis."""
+    unit = np.eye(n_dim)[0] if direction is None else np.asarray(direction, float)
+    return unit / np.linalg.norm(unit)
+
+
+def fold_times(
+    times: np.ndarray[Any, np.dtype[np.float64]],
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], Callable[..., np.ndarray]]:
+    """Get the distinct |t| and zero, increasing, at which to find a quantity even in t (or with f(-t) = f(t)^*), and the function which takes its values there to the times.
+
+    unfold(values) gives an even quantity at the times, and
+    unfold(values, hermitian=True) a correlation, conjugated at t < 0.
+    """
+    magnitudes, index = np.unique(np.abs(np.append(0.0, times)), return_inverse=True)
+
+    def unfold(values: np.ndarray, *, hermitian: bool = False) -> np.ndarray:
+        out = np.asarray(values)[index[1:]]
+        return np.where(times < 0, np.conj(out), out) if hermitian else out
+
+    return magnitudes, unfold

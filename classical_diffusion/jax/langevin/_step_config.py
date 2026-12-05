@@ -1,5 +1,4 @@
 import dataclasses
-import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, override
@@ -8,7 +7,9 @@ import diffrax as dfx
 import jax
 import jax.numpy as jnp
 
-type LevyArea = type[
+from classical_diffusion.util import stable_hash
+
+type _LevyArea = type[
     dfx.BrownianIncrement | dfx.SpaceTimeLevyArea | dfx.SpaceTimeTimeLevyArea
 ]
 
@@ -28,7 +29,7 @@ class StepConfig(ABC):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         """Get the Brownian path driving a solve, up to the last of the output times."""
 
@@ -48,8 +49,7 @@ class StepConfig(ABC):
 
     @override
     def __hash__(self) -> int:
-        # Stable between runs, so it can be used in cache paths
-        return zlib.crc32(repr(self).encode("utf-8"))
+        return stable_hash(self)
 
 
 @jax.tree_util.register_dataclass
@@ -76,7 +76,7 @@ class Adaptive(StepConfig):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         return dfx.VirtualBrownianTree(
             t0=0, t1=times[-1], tol=1e-4, shape=shape, key=key, levy_area=levy_area
@@ -99,7 +99,9 @@ class FixedStep(StepConfig):
     """Fixed time steps of step_size, in the natural units of the simulation.
 
     The natural unit of time is 1 / nu_0, where nu_0 is the larger of the
-    friction and the force rate F_max / sqrt(m k_B T). The step is reduced so
+    friction and the force rate F_max / sqrt(m k_B T), or for the overdamped
+    equation the larger of the friction and the rate at which a well relaxes,
+    F_max^2 / (m k_B T gamma). The step is reduced so
     that it divides the spacing of the output times. Since no step is rejected,
     the noise is sampled independently for each step, which is much faster
     than the Brownian tree needed for adaptive steps. The step must be small
@@ -122,7 +124,7 @@ class FixedStep(StepConfig):
         *,
         shape: tuple[int, ...],
         key: jax.Array,
-        levy_area: LevyArea,
+        levy_area: _LevyArea,
     ) -> dfx.AbstractBrownianPath:
         # Steps are never rejected, so the increments need not be consistent
         return dfx.UnsafeBrownianPath(shape=shape, key=key, levy_area=levy_area)

@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import matplotlib as mpl
 import numpy as np
 
-from classical_diffusion._isf import get_isf
+from classical_diffusion._isf import get_isf, get_mean_square
 from classical_diffusion.jax.langevin import (
     get_trajectory_breakpoints as get_trajectory_breakpoints_jax,
 )
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 __all__ = [
     "get_hop_times",
     "get_isf",
+    "get_mean_square",
     "partition_trajectory",
     "plot_hop_time_distribution_histogram",
     "plot_isf",

@@ -134,7 +134,7 @@ def plot_energy(
     return fig, ax
 
 
-def split_result(
+def _split_result(
     result: LangevinSimulationResult,
 ) -> tuple[LangevinSimulationResult, LangevinSimulationResult]:
     """Split a simulation result in half along the time axis, each restarting at t=0."""
@@ -240,7 +240,7 @@ def plot_x_distribution_kde(
     return fig, ax, lines
 
 
-def p_exact_pdf(result: LangevinSimulationResult, *, n_grid: int = 10_000) -> tuple:
+def _p_exact_pdf(result: LangevinSimulationResult, *, n_grid: int = 10_000) -> tuple:
     """Return p boltzman pdf."""
     p_grid = np.linspace(result.p_points.min(), result.p_points.max(), n_grid)
     m, kbt = (
@@ -263,7 +263,7 @@ def plot_p_distribution_histogram(
     """Plot a histogram of sampled momentum."""
     fig, ax = get_figure(ax)
 
-    p_grid, p_pdf = p_exact_pdf(result=result)
+    p_grid, p_pdf = _p_exact_pdf(result=result)
     ax.plot(p_grid, p_pdf, lw=1.5)
 
     _bin_counts, _bin_edges, bars = ax.hist(

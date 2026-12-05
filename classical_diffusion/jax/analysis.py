@@ -2,9 +2,6 @@
 import jax
 import jax.numpy as jnp
 
-_BATCH_SIZE = 256
-"""The number of trajectories correlated at once, which bounds the memory used."""
-
 
 def _get_pairwise_sum(positions: jnp.ndarray, delta_k: jnp.ndarray) -> jnp.ndarray:
     """Get sum_i^N-j e^(ik.x_i+j) e^(-ik.x_i) for every offset j, along the last axis.
@@ -30,10 +27,12 @@ def _time_average(
 @jax.jit
 def get_pairwise_isf(positions: jnp.ndarray, delta_k: jnp.ndarray) -> jnp.ndarray:
     """Get the ISF of each trajectory, from the pairwise correlation of the positions."""
+    # The number of trajectories correlated at once, which bounds the memory used.
+    batch_size = 256
     samples = positions.reshape(-1, *positions.shape[-2:])
     isf = jax.lax.map(
         lambda x: _time_average(_get_pairwise_sum(x, delta_k)),
         samples,
-        batch_size=_BATCH_SIZE,
+        batch_size=batch_size,
     )
     return isf.reshape(*positions.shape[:-2], positions.shape[-1])

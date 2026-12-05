@@ -7,9 +7,6 @@ import jax.numpy as jnp
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MIN_SPLIT_POINTS = 4
-MIN_VARIANCE = 1e-15
-
 
 def _identity(u: jax.Array) -> jax.Array:
     return u
@@ -22,6 +19,8 @@ def get_trajectory_breakpoints(
     process_points: "Callable[[jnp.ndarray], jnp.ndarray] | None" = None,  # ruff: ignore[quoted-annotation]
 ) -> jnp.ndarray:
     """Discretize the signal using the objective Kalafut-Visscher step detection algorithm."""  # cspell: disable-line
+    min_variance = 1e-15
+    min_split_points = 4
     n = x.shape[0]
 
     process_points = process_points if process_points is not None else _identity
@@ -62,7 +61,7 @@ def get_trajectory_breakpoints(
         base_ssr = s2 - 2 * base_mu * s1 + n_seg * base_mu**2
         base_var = base_ssr / jnp.maximum(n_seg, 1)
 
-        can_split = (n_seg > MIN_SPLIT_POINTS) & (base_var > MIN_VARIANCE)
+        can_split = (n_seg > min_split_points) & (base_var > min_variance)
 
         # Evaluate all candidate split points k in parallel across length N+1
         k = jnp.arange(n + 1)
@@ -83,7 +82,7 @@ def get_trajectory_breakpoints(
             + k_right_len * mu_right**2
         )
 
-        split_vars = jnp.maximum(split_ssr / jnp.maximum(n_seg, 1), MIN_VARIANCE)
+        split_vars = jnp.maximum(split_ssr / jnp.maximum(n_seg, 1), min_variance)
         delta_sic = n_seg * jnp.log(base_var / split_vars) - jnp.log(
             jnp.maximum(n_seg, 1)
         )
