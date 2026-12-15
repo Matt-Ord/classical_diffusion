@@ -40,6 +40,33 @@ def _potential_on_cell(system: PeriodicSystem, n: int = 200) -> np.ndarray:
     return np.asarray(values) * np.ones(x.shape[:-1])
 
 
+def test_generic_rational_force_is_simplified() -> None:
+    (x,) = sp.symbols("x0:1")
+    system = System(
+        gamma=1.0, temperature=1.0, m=1.0, potential=(1, x**2 / (1 + x**2)), params=()
+    )
+    force = sp.lambdify(system.lambda_symbols, system.force_expr, "numpy")
+    np.testing.assert_allclose(force(1e8), [-2e-24], rtol=1e-12, atol=0)
+
+
+def test_generic_fourier_force_skips_global_simplification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y = sp.symbols("x0:2")
+    parameter = sp.Symbol("s0")
+    potential = 3 * sp.cos(x / parameter + y) + 2 * sp.sin(x - y) + 7
+    system = System(
+        gamma=1.0, temperature=1.0, m=1.0, potential=(2, potential), params=(2.0,)
+    )
+
+    def unexpected_simplification(_expression: sp.Expr) -> sp.Expr:
+        pytest.fail("A Fourier force should not require global simplification")
+
+    monkeypatch.setattr(sp, "simplify", unexpected_simplification)
+    force = sp.lambdify(system.lambda_symbols, system.force_expr, "numpy")
+    np.testing.assert_allclose(force(0, 0, *system.params), [-2, 2])
+
+
 def test_potential_is_periodic_on_the_lattice() -> None:
     system = PeriodicSystem(
         gamma=1.0,
