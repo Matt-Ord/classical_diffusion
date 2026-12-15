@@ -20,12 +20,31 @@ def _hash_sympy_expr(expr: sp.Expr) -> int:
     return zlib.crc32(stable_string.encode("utf-8"))
 
 
+def _is_fourier_sum(potential: sp.Expr, coordinates: tuple[sp.Symbol, ...]) -> bool:
+    """Check for sine and cosine terms with coordinate-independent amplitudes."""
+    for term in sp.Add.make_args(potential):
+        if not term.has(*coordinates):
+            continue
+        _, mode = term.as_independent(*coordinates, as_Add=False)
+        if mode.func not in {sp.sin, sp.cos}:
+            return False
+        phase = mode.args[0].as_poly(*coordinates)
+        if phase is None or phase.total_degree() > 1:
+            return False
+    return True
+
+
 @cache
 def _get_force_expr(
     potential: sp.Expr, coordinates: tuple[sp.Symbol, ...]
 ) -> tuple[sp.Expr, ...]:
     """Return the force, -grad V, shared by every system with the same potential."""
-    return tuple(-sp.simplify(sp.diff(potential, c)) for c in coordinates)
+    gradient = tuple(sp.diff(potential, coordinate) for coordinate in coordinates)
+    # A Fourier sum differentiates to another Fourier sum. Global trigonometric
+    # rewriting is expensive here, but simplification can stabilise generic forces.
+    if _is_fourier_sum(potential, coordinates):
+        return tuple(-component for component in gradient)
+    return tuple(-sp.simplify(component) for component in gradient)
 
 
 @dataclass(frozen=True, kw_only=True)

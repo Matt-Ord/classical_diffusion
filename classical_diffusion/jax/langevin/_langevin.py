@@ -1,3 +1,4 @@
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import diffrax as dfx
@@ -20,15 +21,24 @@ if TYPE_CHECKING:
     )
 
 
+@lru_cache(maxsize=128)
+def _lambdify_force(
+    symbols: tuple[sp.Symbol, ...], force: tuple[sp.Expr, ...]
+) -> Callable[..., tuple[Any, ...]]:
+    """Generate the JAX force function once per symbolic force expression."""
+    return sp.lambdify(
+        symbols,
+        force,
+        modules=[{"DerivativeSafeMod": jnp.mod}, "jax"],
+        docstring_limit=0,
+    )
+
+
 def _get_force_fn(
     system: System,
 ) -> Callable[[jnp.ndarray, tuple[float, ...]], jnp.ndarray]:
     """Compute a callable force function, taking and returning an array."""
-    raw_fn = sp.lambdify(
-        system.lambda_symbols,
-        system.force_expr,
-        modules=[{"DerivativeSafeMod": jnp.mod}, "jax"],
-    )
+    raw_fn = _lambdify_force(system.lambda_symbols, tuple(system.force_expr))
     return lambda x_array, params: jnp.array(raw_fn(*x_array, *params))
 
 
