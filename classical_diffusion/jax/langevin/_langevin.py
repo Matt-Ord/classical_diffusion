@@ -67,7 +67,7 @@ def _run_deterministic_ensemble_jit(
             dt0=dt0,
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=forward_times),
-            stepsize_controller=step_config.deterministic_controller(),
+            stepsize_controller=step_config.controller(times),
             max_steps=None,
         )
 
@@ -79,7 +79,7 @@ def _run_deterministic_ensemble_jit(
             dt0=-dt0,
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=backward_times),
-            stepsize_controller=step_config.deterministic_controller(),
+            stepsize_controller=step_config.controller(times),
             max_steps=None,
         )
 
@@ -123,7 +123,7 @@ def _run_deterministic_ensemble_jit_forward(
             dt0=step_config.initial_step(times),
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=times),
-            stepsize_controller=step_config.deterministic_controller(),
+            stepsize_controller=step_config.controller(times),
             max_steps=None,
         ).ys
 
@@ -188,8 +188,8 @@ def solve_many[S: CanonicalSystem](
     """Solve an ensemble of ULD Langevin trajectories in parallel via jax.vmap.
 
     Without friction the trajectories are deterministic, and are solved with an
-    ODE solver. FixedStep then takes the same steps as it does with friction,
-    whereas Adaptive uses tighter tolerances than its rtol and atol.
+    ODE solver. DEFAULT_STEP_CONFIG is too coarse to conserve the energy then, so
+    use DEFAULT_BALLISTIC_STEP_CONFIG or a FixedStep.
     """
     times = jnp.linspace(
         time_span.t_start, time_span.t_end, time_span.n_steps + 1, endpoint=True

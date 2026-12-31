@@ -37,10 +37,6 @@ class StepConfig(ABC):
         """Get the step size controller, for the output times."""
 
     @abstractmethod
-    def deterministic_controller(self) -> dfx.AbstractStepSizeController:
-        """Get the step size controller for a solve without noise."""
-
-    @abstractmethod
     def initial_step(self, times: jnp.ndarray) -> Any:  # ruff: ignore[any-type]
         """Get the initial step size, for the output times."""
 
@@ -93,11 +89,6 @@ class Adaptive(StepConfig):
         )
 
     @override
-    def deterministic_controller(self) -> dfx.AbstractStepSizeController:
-        # Tighter than rtol and atol, which are chosen for the noisy trajectories
-        return dfx.PIDController(rtol=1e-6, atol=1e-8)
-
-    @override
     def initial_step(self, times: jnp.ndarray) -> Any:
         return times[1] - times[0]
 
@@ -141,10 +132,6 @@ class FixedStep(StepConfig):
         return dfx.ConstantStepSize()
 
     @override
-    def deterministic_controller(self) -> dfx.AbstractStepSizeController:
-        return dfx.ConstantStepSize()
-
-    @override
     def initial_step(self, times: jnp.ndarray) -> Any:
         spacing = times[1] - times[0]
         return spacing / jnp.ceil(spacing / self.step_size)
@@ -152,3 +139,6 @@ class FixedStep(StepConfig):
 
 DEFAULT_STEP_CONFIG = Adaptive()
 """The default step configuration, which works for any system."""
+
+DEFAULT_BALLISTIC_STEP_CONFIG = Adaptive(rtol=1e-6, atol=1e-8)
+"""The default step configuration without friction, where the energy must be conserved."""

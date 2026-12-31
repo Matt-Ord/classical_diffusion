@@ -10,6 +10,7 @@ import scipy
 import sympy as sp
 
 from classical_diffusion.jax.langevin import (
+    DEFAULT_BALLISTIC_STEP_CONFIG,
     DEFAULT_STEP_CONFIG,
     StepConfig,
 )
@@ -394,7 +395,7 @@ def solve_single_ballistic[S: System](
     """Solve a single ballistic trajectory.
 
     The trajectories are solved with the friction set to zero, and the default
-    step configuration, ``Adaptive()``. A fixed step cannot yet be chosen
+    ballistic step configuration. A fixed step cannot yet be chosen
     here, but ``solve_many`` or ``solve_ensemble`` with ``gamma = 0`` and
     ``step_config=FixedStep(step_size=...)`` solves the same dynamics.
     """
@@ -402,6 +403,7 @@ def solve_single_ballistic[S: System](
         dataclasses.replace(system.as_canonical(), gamma=0.0),
         time_span,
         initial_condition,
+        step_config=DEFAULT_BALLISTIC_STEP_CONFIG,
         _key=_key,
     )
 
@@ -441,7 +443,7 @@ def solve_many_ballistic[S: System](
     """Solve many ballistic trajectories in parallel via jax.vmap.
 
     The trajectories are solved with the friction set to zero, and the default
-    step configuration, ``Adaptive()``. A fixed step cannot yet be chosen
+    ballistic step configuration. A fixed step cannot yet be chosen
     here, but ``solve_many`` or ``solve_ensemble`` with ``gamma = 0`` and
     ``step_config=FixedStep(step_size=...)`` solves the same dynamics.
     """
@@ -450,6 +452,7 @@ def solve_many_ballistic[S: System](
         dataclasses.replace(simulated_system, gamma=0.0),
         time_span,
         initial_conditions,
+        step_config=DEFAULT_BALLISTIC_STEP_CONFIG,
         _key=_key,
     )
 
@@ -466,12 +469,14 @@ def _solve_ensemble_ballistic_path[S: System](
     time_span: TimeSpan,
     n_samples: int,
     *,
-    step_config: StepConfig = DEFAULT_STEP_CONFIG,
+    step_config: StepConfig = DEFAULT_BALLISTIC_STEP_CONFIG,
     energy_range: tuple[float, float] = (-np.inf, np.inf),
     _key: jax.Array | None = None,
 ) -> Path:
     # The default step is left out, so that existing caches remain valid
-    step = "" if step_config == DEFAULT_STEP_CONFIG else f"_{hash(step_config)}"
+    step = (
+        "" if step_config == DEFAULT_BALLISTIC_STEP_CONFIG else f"_{hash(step_config)}"
+    )
     return Path(
         f"solve_ensemble_ballistic_{system.__class__.__name__}_{hash(system)}_{hash(time_span)}_{n_samples}_{energy_range[0]}_{energy_range[1]}{step}{hash_key(_key)}.npz"
     )
@@ -484,7 +489,7 @@ def solve_ensemble_ballistic[S: System](
     time_span: TimeSpan,
     n_samples: int,
     *,
-    step_config: StepConfig = DEFAULT_STEP_CONFIG,
+    step_config: StepConfig = DEFAULT_BALLISTIC_STEP_CONFIG,
     energy_range: tuple[float, float] = (-np.inf, np.inf),
     _key: jax.Array | None = None,
 ) -> LangevinSimulationResult[S]:
@@ -492,7 +497,7 @@ def solve_ensemble_ballistic[S: System](
 
     The trajectories are solved with the friction set to zero. The time steps
     are set by ``step_config``. Without noise there is no Brownian path to
-    sample, so ``FixedStep`` is not generally faster than ``Adaptive()``, but a
+    sample, so ``FixedStep`` is not generally faster than an adaptive step, but a
     small step conserves the energy more closely.
     """
     _key = _get_key(_key)
