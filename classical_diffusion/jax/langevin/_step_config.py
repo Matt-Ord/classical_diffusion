@@ -139,3 +139,6 @@ class FixedStep(StepConfig):
 
 DEFAULT_STEP_CONFIG = Adaptive()
 """The default step configuration, which works for any system."""
+
+DEFAULT_BALLISTIC_STEP_CONFIG = Adaptive(rtol=1e-6, atol=1e-8)
+"""The default step configuration without friction, where the energy must be conserved."""

@@ -9,6 +9,7 @@ from classical_diffusion.jax.langevin._langevin import (
     solve_many_overdamped,
 )
 from classical_diffusion.jax.langevin._step_config import (
+    DEFAULT_BALLISTIC_STEP_CONFIG,
     DEFAULT_STEP_CONFIG,
     Adaptive,
     FixedStep,
@@ -20,6 +21,7 @@ from classical_diffusion.jax.langevin._system import (
 from classical_diffusion.jax.langevin._system import KramersSystem1D
 
 __all__ = [
+    "DEFAULT_BALLISTIC_STEP_CONFIG",
     "DEFAULT_STEP_CONFIG",
     "Adaptive",
     "FixedStep",
