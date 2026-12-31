@@ -393,13 +393,10 @@ def solve_single_ballistic[S: System](
 ) -> SingleLangevinSimulationResult[S]:
     """Solve a single ballistic trajectory.
 
-    The trajectories are solved with the default step configuration of the
-    stochastic solver, ``Adaptive()``, with the friction set to zero. Even
-    without noise, the adaptive solve samples a virtual Brownian tree, so it
-    is slow for long or large ensembles. A fixed step cannot yet be chosen
-    here. When performance matters, ``solve_many`` or ``solve_ensemble`` with
-    ``gamma = 0`` and ``step_config=FixedStep(step_size=...)`` solves the same
-    dynamics.
+    The trajectories are solved with the friction set to zero, and the default
+    step configuration, ``Adaptive()``. A fixed step cannot yet be chosen
+    here, but ``solve_many`` or ``solve_ensemble`` with ``gamma = 0`` and
+    ``step_config=FixedStep(step_size=...)`` solves the same dynamics.
     """
     out = solve_single.call_uncached(
         dataclasses.replace(system.as_canonical(), gamma=0.0),
@@ -443,13 +440,10 @@ def solve_many_ballistic[S: System](
 ) -> LangevinSimulationResult[S]:
     """Solve many ballistic trajectories in parallel via jax.vmap.
 
-    The trajectories are solved with the default step configuration of the
-    stochastic solver, ``Adaptive()``, with the friction set to zero. Even
-    without noise, the adaptive solve samples a virtual Brownian tree, so it
-    is slow for long or large ensembles. A fixed step cannot yet be chosen
-    here. When performance matters, ``solve_many`` or ``solve_ensemble`` with
-    ``gamma = 0`` and ``step_config=FixedStep(step_size=...)`` solves the same
-    dynamics.
+    The trajectories are solved with the friction set to zero, and the default
+    step configuration, ``Adaptive()``. A fixed step cannot yet be chosen
+    here, but ``solve_many`` or ``solve_ensemble`` with ``gamma = 0`` and
+    ``step_config=FixedStep(step_size=...)`` solves the same dynamics.
     """
     simulated_system = system.as_canonical()
     out = solve_many.call_uncached(
@@ -496,11 +490,10 @@ def solve_ensemble_ballistic[S: System](
 ) -> LangevinSimulationResult[S]:
     """Solve an ensemble of ballistic trajectories in parallel via jax.vmap.
 
-    The trajectories are solved with the stochastic solver, with the friction
-    set to zero. The time steps are set by ``step_config``. Even without
-    noise, the default, ``Adaptive()``, samples a virtual Brownian tree, so it
-    is slow for long or large ensembles. When performance matters, consider
-    ``FixedStep(step_size=...)``, which is much faster.
+    The trajectories are solved with the friction set to zero. The time steps
+    are set by ``step_config``. Without noise there is no Brownian path to
+    sample, so ``FixedStep`` is not generally faster than ``Adaptive()``, but a
+    small step conserves the energy more closely.
     """
     _key = _get_key(_key)
 

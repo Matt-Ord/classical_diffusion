@@ -38,6 +38,8 @@ def _run_deterministic_ensemble_jit(
     xs0: jnp.ndarray,
     ps0: jnp.ndarray,
     times: jnp.ndarray,
+    *,
+    step_config: StepConfig,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     force_fn = _get_force_fn(system)
 
@@ -54,7 +56,7 @@ def _run_deterministic_ensemble_jit(
     forward_times = jnp.maximum(times, 0.0)
     backward_times = jnp.minimum(times[::-1], 0.0)
     is_positive = times >= 0.0
-    dt0 = jnp.abs(times[1] - times[0])
+    dt0 = step_config.initial_step(times)
 
     def solve_one(x0: jnp.ndarray, p0: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
         sol_fwd = dfx.diffeqsolve(
@@ -65,7 +67,7 @@ def _run_deterministic_ensemble_jit(
             dt0=dt0,
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=forward_times),
-            stepsize_controller=dfx.PIDController(rtol=1e-6, atol=1e-8),
+            stepsize_controller=step_config.deterministic_controller(),
             max_steps=None,
         )
 
@@ -77,7 +79,7 @@ def _run_deterministic_ensemble_jit(
             dt0=-dt0,
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=backward_times),
-            stepsize_controller=dfx.PIDController(rtol=1e-6, atol=1e-8),
+            stepsize_controller=step_config.deterministic_controller(),
             max_steps=None,
         )
 
@@ -97,6 +99,8 @@ def _run_deterministic_ensemble_jit_forward(
     xs0: jnp.ndarray,
     ps0: jnp.ndarray,
     times: jnp.ndarray,
+    *,
+    step_config: StepConfig,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     force_fn = _get_force_fn(system)
 
@@ -116,10 +120,10 @@ def _run_deterministic_ensemble_jit_forward(
             solver=dfx.Tsit5(),  # cspell: disable-line
             t0=0.0,
             t1=jnp.maximum(0.0, times[-1]),
-            dt0=jnp.abs(times[1] - times[0]),
+            dt0=step_config.initial_step(times),
             y0=(x0, p0),
             saveat=dfx.SaveAt(ts=times),
-            stepsize_controller=dfx.PIDController(rtol=1e-6, atol=1e-8),
+            stepsize_controller=step_config.deterministic_controller(),
             max_steps=None,
         ).ys
 
@@ -183,7 +187,9 @@ def solve_many[S: CanonicalSystem](
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Solve an ensemble of ULD Langevin trajectories in parallel via jax.vmap.
 
-    The step configuration is only used when the friction is non-zero.
+    Without friction the trajectories are deterministic, and are solved with an
+    ODE solver. FixedStep then takes the same steps as it does with friction,
+    whereas Adaptive uses tighter tolerances than its rtol and atol.
     """
     times = jnp.linspace(
         time_span.t_start, time_span.t_end, time_span.n_steps + 1, endpoint=True
@@ -194,11 +200,19 @@ def solve_many[S: CanonicalSystem](
     if np.isclose(system.gamma, 0.0):
         if times[0] < 0.0:
             xs_batch, ps_batch = _run_deterministic_ensemble_jit(
-                system, initial_conditions[0], initial_conditions[1], times
+                system,
+                initial_conditions[0],
+                initial_conditions[1],
+                times,
+                step_config=step_config,
             )
         else:
             xs_batch, ps_batch = _run_deterministic_ensemble_jit_forward(
-                system, initial_conditions[0], initial_conditions[1], times
+                system,
+                initial_conditions[0],
+                initial_conditions[1],
+                times,
+                step_config=step_config,
             )
     else:
         keys = jax.random.split(_key, n_run)
